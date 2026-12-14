@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -76,6 +77,7 @@ import com.sixthos.app.data.SubjectDef
 import com.sixthos.app.domain.TimeFormat
 import com.sixthos.app.ui.AppActions
 import com.sixthos.app.ui.components.AtmosphericBackdrop
+import com.sixthos.app.ui.components.AnimatedProgressTrack
 import com.sixthos.app.ui.components.ConfirmActionDialog
 import com.sixthos.app.ui.components.HeroSpecularCard
 import com.sixthos.app.ui.components.Level1Card
@@ -364,22 +366,13 @@ fun CurriculumScreen(
                         }
 
                         Spacer(Modifier.height(12.dp))
-                        // Crisp 4.dp subject progress bar
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(4.dp)
-                                .clip(CircleShape)
-                                .background(SixthPalette.SurfaceElevated),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(progressFrac.coerceIn(0f, 1f))
-                                    .height(4.dp)
-                                    .clip(CircleShape)
-                                    .background(if (doneCount == visibleLecs.size) SixthPalette.Emerald else accent),
-                            )
-                        }
+                        // Animated subject progress bar
+                        AnimatedProgressTrack(
+                            progress = progressFrac,
+                            accent = if (doneCount == visibleLecs.size) SixthPalette.Emerald else accent,
+                            height = 4.5.dp,
+                            trackColor = SixthPalette.SurfaceElevated,
+                        )
 
                         if (!isExpanded && firstUndone != null) {
                             Spacer(Modifier.height(12.dp))
@@ -741,12 +734,29 @@ private data class CurriculumMetrics(
 
 @Composable
 private fun ProgressRingBadge(percent: Int, accent: Color) {
-    val sweep = (percent.coerceIn(0, 100) / 100f) * 360f
+    val sweep by animateFloatAsState(
+        targetValue = (percent.coerceIn(0, 100) / 100f) * 360f,
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 220f),
+        label = "ringSweep",
+    )
     Box(modifier = Modifier.size(86.dp), contentAlignment = Alignment.Center) {
         Canvas(modifier = Modifier.size(86.dp)) {
             val stroke = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round)
+            drawCircle(
+                brush = androidx.compose.ui.graphics.Brush.radialGradient(
+                    colors = listOf(accent.copy(alpha = 0.10f), Color.Transparent),
+                    radius = size.minDimension / 2f,
+                ),
+            )
             drawArc(Color(0xFF202533), -90f, 360f, false, style = stroke)
-            if (sweep > 0f) {
+            if (sweep > 0.5f) {
+                drawArc(
+                    color = accent.copy(alpha = 0.22f),
+                    startAngle = -90f,
+                    sweepAngle = sweep,
+                    useCenter = false,
+                    style = Stroke(width = 12.dp.toPx(), cap = StrokeCap.Round),
+                )
                 drawArc(accent, -90f, sweep, false, style = stroke)
             }
         }
@@ -830,6 +840,11 @@ private fun MistakeFlashcard(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
                 .background(if (revealed) SixthPalette.Emerald.copy(alpha = 0.08f) else SixthPalette.RecessedSurface)
+                .border(
+                    1.dp,
+                    if (revealed) SixthPalette.Emerald.copy(alpha = 0.35f) else SixthPalette.HairlineMuted,
+                    RoundedCornerShape(14.dp),
+                )
                 .tactileClickable {
                     haptics.tick()
                     revealed = !revealed

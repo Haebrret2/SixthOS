@@ -44,13 +44,20 @@ data class ReadinessStatus(
     val batteryUnrestrictedOk: Boolean,
     val alarmVolumePercent: Int,
 ) {
+    val volumeOk: Boolean
+        get() = alarmVolumePercent >= MIN_ALARM_VOLUME_PERCENT
+
     val allReady: Boolean
         get() = overlayOk &&
             notificationsOk &&
             exactAlarmsOk &&
             fullScreenIntentOk &&
             batteryUnrestrictedOk &&
-            alarmVolumePercent >= 40
+            volumeOk
+
+    companion object {
+        const val MIN_ALARM_VOLUME_PERCENT = 40
+    }
 }
 
 @Immutable
@@ -170,7 +177,7 @@ object AlarmScheduler {
                 if (isToday) state.templateOverride else TemplateOverride.AUTO,
             )
             val tasks = if (isToday) {
-                StateEngine.todayTasks(state, date)
+                StateEngine.todayTasks(state, date, TimeFormat.minOfDay(now))
             } else {
                 if (template == TemplateOverride.WEEKEND) Seed.WEEKEND_TASKS else Seed.WORKDAY_TASKS
             }
@@ -211,7 +218,7 @@ object AlarmScheduler {
                         label = task.title,
                         category = category,
                         ringtone = setting.ringtone,
-                        style = AlarmStyle.FULL,
+                        style = setting.style,
                         puzzle = setting.puzzle,
                         taskId = task.id,
                         durationSec = 10,
@@ -224,7 +231,15 @@ object AlarmScheduler {
             val napId = if (template == TemplateOverride.WEEKEND) NAP_WEEKEND_ID else NAP_WORKDAY_ID
             val afterNapTaskId = if (template == TemplateOverride.WEEKEND) "h6" else "w6"
             val napSetting = state.blockAlarmOverrides[napId] ?: defaultNapSetting()
-            if (napSetting.enabled) {
+            val napTaskStatus = if (isToday) state.tasks[afterNapTaskId]?.status else null
+            val napStillRelevant = !isToday || (
+                tasks.any { it.id == afterNapTaskId } &&
+                    napTaskStatus != TaskStatus.DONE &&
+                    napTaskStatus != TaskStatus.ACTIVE &&
+                    napTaskStatus != TaskStatus.SKIPPED &&
+                    napTaskStatus != TaskStatus.EXPIRED
+                )
+            if (napSetting.enabled && napStillRelevant) {
                 val effNapMin = if (template == TemplateOverride.WEEKEND) NAP_WEEKEND_MIN else NAP_WORKDAY_MIN
                 val key = "${dateStr}_${napId}_${TimeFormat.formatMinOfDay(effNapMin)}"
                 if (key !in firedSet) {
@@ -237,7 +252,7 @@ object AlarmScheduler {
                             label = "انتهاء القيلولة — الاستيقاظ الحاسم",
                             category = AlarmCategory.NAP,
                             ringtone = napSetting.ringtone,
-                            style = AlarmStyle.FULL,
+                            style = napSetting.style,
                             puzzle = napSetting.puzzle,
                             taskId = afterNapTaskId,
                             durationSec = 10,
@@ -335,7 +350,8 @@ object AlarmScheduler {
         am.cancel(pi)
 
         if (next == null) return
-
+        val wallTriggerMs = NetworkClock.toDeviceWallMillis(next.triggerAtMs)
+            .coerceAtLeast(System.currentTimeMillis() + 500L)
         val showIntent = Intent(appCtx, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -348,9 +364,9 @@ object AlarmScheduler {
 
         val canExact = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
         if (canExact) {
-            am.setAlarmClock(AlarmManager.AlarmClockInfo(next.triggerAtMs, showPi), pi)
+            am.setAlarmClock(AlarmManager.AlarmClockInfo(wallTriggerMs, showPi), pi)
         } else {
-            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next.triggerAtMs, pi)
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, wallTriggerMs, pi)
         }
     }
 
@@ -377,7 +393,7 @@ object AlarmScheduler {
 
         val nowMs = NetworkClock.nowMillis()
         val timer = StateEngine.advancePomodoroIfNeeded(rawTimer, nowMs)
-        val taskTitle = StateEngine.todayTasks(state, NetworkClock.today())
+        val taskTitle = StateEngine.todayTasks(state, NetworkClock.today(), TimeFormat.minOfDay(NetworkClock.nowDateTime()))
             .firstOrNull { it.id == timer.taskId }?.title ?: "المهمة الحالية"
 
         val targetMs = if (timer.mode == TimerMode.POMODORO) {
@@ -388,7 +404,9 @@ object AlarmScheduler {
 
         val isPaused = timer.pausedAtMs != null
         val remainingText = TimeFormat.formatCountdown(targetMs - (timer.pausedAtMs ?: nowMs))
-        NotificationHelper.showOngoingTimer(appCtx, taskTitle, targetMs, isPaused, remainingText)
+        val wallTargetMs = NetworkClock.toDeviceWallMillis(targetMs)
+            .coerceAtLeast(System.currentTimeMillis() + 500L)
+        NotificationHelper.showOngoingTimer(appCtx, taskTitle, wallTargetMs, isPaused, remainingText)
 
         if (!isPaused && targetMs > nowMs) {
             val showIntent = Intent(appCtx, MainActivity::class.java).apply {
@@ -403,9 +421,9 @@ object AlarmScheduler {
             val canExact = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
             if (canExact) {
                 // setAlarmClock guarantees Android 15 Doze + Background FGS exemption!
-                am.setAlarmClock(AlarmManager.AlarmClockInfo(targetMs, showPi), pi)
+                am.setAlarmClock(AlarmManager.AlarmClockInfo(wallTargetMs, showPi), pi)
             } else {
-                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, targetMs, pi)
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, wallTargetMs, pi)
             }
         }
     }

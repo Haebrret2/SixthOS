@@ -1,6 +1,9 @@
 package com.sixthos.app.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -38,7 +42,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -70,7 +73,11 @@ fun AtmosphericBackdrop(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val smoothAccent by animateColorAsState(targetValue = accent, label = "auroraAccent")
+    val smoothAccent by animateColorAsState(
+        targetValue = accent,
+        animationSpec = tween(550),
+        label = "auroraAccent",
+    )
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -79,12 +86,19 @@ fun AtmosphericBackdrop(
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            smoothAccent.copy(alpha = 0.16f),
-                            smoothAccent.copy(alpha = 0.04f),
+                            smoothAccent.copy(alpha = 0.19f),
+                            smoothAccent.copy(alpha = 0.05f),
                             Color.Transparent,
                         ),
-                        center = Offset(size.width * 0.5f, size.height * 0.08f),
-                        radius = size.maxDimension * 0.65f,
+                        center = Offset(size.width * 0.5f, size.height * 0.06f),
+                        radius = size.maxDimension * 0.68f,
+                    ),
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(SixthPalette.Blue.copy(alpha = 0.06f), Color.Transparent),
+                        center = Offset(size.width * 0.88f, size.height * 0.34f),
+                        radius = size.maxDimension * 0.52f,
                     ),
                 )
             },
@@ -103,11 +117,17 @@ fun Level1Card(
     contentPadding: PaddingValues = PaddingValues(18.dp),
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(cornerRadius),
-        color = SixthPalette.Level1Card,
-        border = BorderStroke(0.8.dp, borderColor),
+    val shape = RoundedCornerShape(cornerRadius)
+    val fillBrush = Brush.verticalGradient(listOf(Color(0xFF131A2B), SixthPalette.Level1Card))
+    val borderBrush = Brush.verticalGradient(
+        listOf(borderColor, borderColor.copy(alpha = borderColor.alpha * 0.45f)),
+    )
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(fillBrush)
+            .border(width = 0.85.dp, brush = borderBrush, shape = shape),
     ) {
         Column(
             modifier = Modifier.padding(contentPadding),
@@ -129,14 +149,19 @@ fun HeroSpecularCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(cornerRadius)
+    val smoothAccent by animateColorAsState(
+        targetValue = accent,
+        animationSpec = tween(450),
+        label = "heroAccent",
+    )
     val bgBrush = Brush.verticalGradient(
-        colors = listOf(Color(0xFF171F33), SixthPalette.Level1Card),
+        colors = listOf(Color(0xFF1A243B), Color(0xFF121829), Color(0xFF0E1320)),
     )
     val specularBorder = Brush.verticalGradient(
         colors = listOf(
-            Color.White.copy(alpha = 0.15f),
-            accent.copy(alpha = 0.20f),
-            Color.White.copy(alpha = 0.04f),
+            Color.White.copy(alpha = 0.20f),
+            smoothAccent.copy(alpha = 0.30f),
+            Color.White.copy(alpha = 0.05f),
         ),
     )
     Box(
@@ -147,10 +172,18 @@ fun HeroSpecularCard(
             .drawBehind {
                 drawCircle(
                     brush = Brush.radialGradient(
-                        colors = listOf(accent.copy(alpha = glowAlpha), Color.Transparent),
+                        colors = listOf(smoothAccent.copy(alpha = glowAlpha), Color.Transparent),
                         center = Offset(size.width * 0.5f, size.height * 0.12f),
                         radius = size.maxDimension * 0.80f,
                     ),
+                )
+                drawLine(
+                    brush = Brush.horizontalGradient(
+                        listOf(Color.Transparent, Color.White.copy(alpha = 0.20f), Color.Transparent),
+                    ),
+                    start = Offset(size.width * 0.10f, 1.dp.toPx()),
+                    end = Offset(size.width * 0.90f, 1.dp.toPx()),
+                    strokeWidth = 1.dp.toPx(),
                 )
             }
             .border(width = 1.dp, brush = specularBorder, shape = shape),
@@ -177,11 +210,20 @@ fun SquircleIconBadge(
     cornerRadius: Dp = 11.dp,
     backgroundAlpha: Float = 0.13f,
 ) {
+    val badgeShape = RoundedCornerShape(cornerRadius)
     Box(
         modifier = modifier
             .size(size)
-            .clip(RoundedCornerShape(cornerRadius))
-            .background(accent.copy(alpha = backgroundAlpha)),
+            .clip(badgeShape)
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        accent.copy(alpha = backgroundAlpha + 0.06f),
+                        accent.copy(alpha = backgroundAlpha * 0.7f),
+                    ),
+                ),
+            )
+            .border(0.8.dp, accent.copy(alpha = 0.24f), badgeShape),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
@@ -190,6 +232,46 @@ fun SquircleIconBadge(
             tint = accent,
             modifier = Modifier.size(iconSize),
         )
+    }
+}
+
+/**
+ * Luminous capsule progress track whose fill and colour glide to new values with a soft spring.
+ */
+@Composable
+fun AnimatedProgressTrack(
+    progress: Float,
+    accent: Color,
+    modifier: Modifier = Modifier,
+    height: Dp = 5.dp,
+    trackColor: Color = Color.White.copy(alpha = 0.08f),
+) {
+    val animProgress by animateFloatAsState(
+        targetValue = progress.coerceIn(0f, 1f),
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 260f),
+        label = "progressTrack",
+    )
+    val animAccent by animateColorAsState(targetValue = accent, label = "progressAccent")
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+            .clip(CircleShape)
+            .background(trackColor),
+    ) {
+        if (progress > 0f || animProgress > 0.005f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(animProgress.coerceAtLeast(0.03f))
+                    .height(height)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(animAccent.copy(alpha = 0.78f), animAccent),
+                        ),
+                    ),
+            )
+        }
     }
 }
 

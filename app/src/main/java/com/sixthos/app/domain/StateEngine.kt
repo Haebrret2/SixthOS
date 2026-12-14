@@ -134,6 +134,18 @@ object StateEngine {
     private fun isResolved(status: TaskStatus?): Boolean =
         status == TaskStatus.DONE || status == TaskStatus.SKIPPED || status == TaskStatus.EXPIRED
 
+    /** Epoch ms of the first station tomorrow (the "next dawn" the finished-day card counts down to). */
+    private fun nextDayDawnEpochMs(date: LocalDate): Long {
+        val nextDate = date.plusDays(1)
+        val nextTasks = if (resolveTemplate(nextDate, TemplateOverride.AUTO) == TemplateOverride.WEEKEND) {
+            Seed.WEEKEND_TASKS
+        } else {
+            Seed.WORKDAY_TASKS
+        }
+        val firstMin = nextTasks.firstOrNull()?.startMin ?: 330
+        return TimeFormat.toEpochMs(nextDate.atTime(firstMin / 60, firstMin % 60))
+    }
+
     /**
      * Resolves today's behavioral energy tier (A = Full 3 blocks, B = Realistic Rescue 2 blocks, C = Survival Floor 1 block).
      * Automatically downgrades guilt-free if earlier study blocks were missed!
@@ -235,24 +247,33 @@ object StateEngine {
         return s
     }
 
-    fun todayTasks(state: AppState, date: LocalDate): List<TaskDef> {
+    fun todayTasks(state: AppState, date: LocalDate, nowMin: Int? = null): List<TaskDef> {
         val base = when (resolveTemplate(date, state.templateOverride)) {
             TemplateOverride.WEEKEND -> Seed.WEEKEND_TASKS
             else -> Seed.WORKDAY_TASKS
         }
         val upcomingExam = if (state.examPeriodMode) nextUpcomingExam(state, date) else null
         val inExamWeek = !date.isBefore(Seed.EXAM_WEEK_START)
-        val effTier = if (state.dayTier == DayTier.AUTO && date == NetworkClock.today()) {
-            resolveEffectiveTier(state, date, TimeFormat.minOfDay(NetworkClock.nowDateTime()))
-        } else if (state.dayTier == DayTier.AUTO) {
-            DayTier.TIER_A
+        val effectiveNowMin = nowMin ?: if (date == NetworkClock.today()) {
+            TimeFormat.minOfDay(NetworkClock.nowDateTime())
         } else {
-            state.dayTier
+            null
+        }
+        val effTier = when {
+            state.dayTier != DayTier.AUTO -> state.dayTier
+            effectiveNowMin != null -> resolveEffectiveTier(state, date, effectiveNowMin)
+            else -> DayTier.TIER_A
         }
 
         // In Survival Floor (TIER_C), strip away non-study chores and shorten study blocks to 45m!
+        // A task that is currently running is never orphaned.
+        val activeId = state.activeTimer?.taskId
         val filtered = if (effTier == DayTier.TIER_C) {
-            base.filter { it.category == TaskCategory.STUDY || it.category == TaskCategory.SCHOOL }
+            base.filter {
+                it.category == TaskCategory.STUDY ||
+                    it.category == TaskCategory.SCHOOL ||
+                    it.id == activeId
+            }
         } else {
             base
         }
@@ -290,8 +311,8 @@ object StateEngine {
             ?: Seed.WEEKLY_PLAN.lastOrNull()
     }
 
-    fun studyGate(state: AppState, date: LocalDate): StudyGate {
-        val studyTasks = todayTasks(state, date).filter { it.category == TaskCategory.STUDY }
+    fun studyGate(state: AppState, date: LocalDate, nowMin: Int? = null): StudyGate {
+        val studyTasks = todayTasks(state, date, nowMin).filter { it.category == TaskCategory.STUDY }
         val done = studyTasks.count { state.tasks[it.id]?.status == TaskStatus.DONE }
         val paperTasks = studyTasks.filter { it.requiresPaperCheck }
         val allPaper = paperTasks.all {
@@ -434,7 +455,7 @@ object StateEngine {
     fun syncWithClock(rawState: AppState, now: LocalDateTime): SyncOutcome {
         val date = now.toLocalDate()
         var s = rolloverIfNeeded(rawState, date)
-        val tasks = todayTasks(s, date)
+        val tasks = todayTasks(s, date, TimeFormat.minOfDay(now))
         val nowMs = TimeFormat.toEpochMs(now)
         val nowMin = TimeFormat.minOfDay(now)
 
@@ -552,7 +573,7 @@ object StateEngine {
         shiftFollowingAlarms: Boolean,
     ): AppState {
         val date = now.toLocalDate()
-        val tasks = todayTasks(state, date)
+        val tasks = todayTasks(state, date, TimeFormat.minOfDay(now))
         val task = tasks.firstOrNull { it.id == taskId } ?: return state
 
         val nowMs = TimeFormat.toEpochMs(now)
@@ -602,10 +623,19 @@ object StateEngine {
     fun extendActiveTimer(state: AppState, extraMinutes: Int = 10): AppState {
         val timer = state.activeTimer ?: return state
         val deltaMs = extraMinutes * 60_000L
+        val newBlockEnd = timer.blockEndMs + deltaMs
+        val newPhaseEnd = when (timer.mode) {
+            TimerMode.BLOCK, TimerMode.MICRO_15 -> newBlockEnd
+            TimerMode.POMODORO -> if (timer.pomoPhaseEndMs >= timer.blockEndMs) {
+                minOf(newBlockEnd, timer.pomoPhaseEndMs + deltaMs)
+            } else {
+                timer.pomoPhaseEndMs
+            }
+        }
         return state.copy(
             activeTimer = timer.copy(
-                blockEndMs = timer.blockEndMs + deltaMs,
-                pomoPhaseEndMs = if (timer.mode == TimerMode.BLOCK) timer.blockEndMs + deltaMs else timer.pomoPhaseEndMs,
+                blockEndMs = newBlockEnd,
+                pomoPhaseEndMs = newPhaseEnd,
             ),
         )
     }
@@ -628,13 +658,16 @@ object StateEngine {
     fun setTimerMode(state: AppState, mode: TimerMode, nowMs: Long): AppState {
         val timer = state.activeTimer ?: return state
         val effectiveNow = timer.pausedAtMs ?: nowMs
-        val taskDurMs = ((StateEngine.todayTasks(state, NetworkClock.today())
-            .firstOrNull { it.id == timer.taskId }?.durationMin ?: 60) * 60_000L)
+        val nowDt = TimeFormat.fromEpochMs(nowMs)
+        val taskDurMs = (todayTasks(state, nowDt.toLocalDate(), TimeFormat.minOfDay(nowDt))
+            .firstOrNull { it.id == timer.taskId }?.durationMin ?: 60) * 60_000L
+        val origStartMs = state.tasks[timer.taskId]?.startedAtMs ?: timer.startedAtMs
         val nextTimer = when (mode) {
             TimerMode.POMODORO -> {
-                val restoredEnd = maxOf(timer.blockEndMs, timer.startedAtMs + taskDurMs)
+                val restoredEnd = maxOf(origStartMs + taskDurMs, effectiveNow + POMO_WORK_MS)
                 timer.copy(
                     mode = TimerMode.POMODORO,
+                    startedAtMs = origStartMs,
                     blockEndMs = restoredEnd,
                     pomoPhase = PomoPhase.WORK,
                     pomoPhaseEndMs = minOf(restoredEnd, effectiveNow + POMO_WORK_MS),
@@ -652,10 +685,12 @@ object StateEngine {
                 )
             }
             TimerMode.BLOCK -> {
-                val restoredEnd = maxOf(timer.blockEndMs, effectiveNow + 30L * 60_000L)
+                val restoredEnd = maxOf(origStartMs + taskDurMs, effectiveNow + 15L * 60_000L)
                 timer.copy(
                     mode = TimerMode.BLOCK,
+                    startedAtMs = origStartMs,
                     blockEndMs = restoredEnd,
+                    pomoPhaseEndMs = restoredEnd,
                 )
             }
         }
@@ -683,7 +718,7 @@ object StateEngine {
             alarmShift = null,
             earlyFinish = null,
         )
-        val tasks = todayTasks(nextState, date)
+        val tasks = todayTasks(nextState, date, TimeFormat.minOfDay(now))
         val updatedTasks = nextState.tasks.toMutableMap()
 
         // Mark everything whose nominal start already passed (and isn't DONE) as cleanly skipped/cleared
@@ -753,7 +788,7 @@ object StateEngine {
         forceConfirmPaper: Boolean = false,
     ): CompleteOutcome {
         val date = now.toLocalDate()
-        val tasks = todayTasks(state, date)
+        val tasks = todayTasks(state, date, TimeFormat.minOfDay(now))
         val idx = tasks.indexOfFirst { it.id == taskId }
         if (idx == -1) return CompleteOutcome(state, CompleteResult.NOT_FOUND)
         val task = tasks[idx]
@@ -818,7 +853,7 @@ object StateEngine {
      */
     fun skipAndAdvance(state: AppState, taskId: String, now: LocalDateTime): SkipOutcome {
         val date = now.toLocalDate()
-        val tasks = todayTasks(state, date)
+        val tasks = todayTasks(state, date, TimeFormat.minOfDay(now))
         val idx = tasks.indexOfFirst { it.id == taskId }
         if (idx == -1) return SkipOutcome(state)
         val task = tasks[idx]
@@ -880,9 +915,9 @@ object StateEngine {
      */
     fun resolveStage(state: AppState, now: LocalDateTime): StageState {
         val date = now.toLocalDate()
-        val tasks = todayTasks(state, date)
+        val tasks = todayTasks(state, date, TimeFormat.minOfDay(now))
         val nowMin = TimeFormat.minOfDay(now)
-        val gate = studyGate(state, date)
+        val gate = studyGate(state, date, nowMin)
 
         // 1. Active running/paused task
         state.activeTimer?.let { timer ->
@@ -907,7 +942,7 @@ object StateEngine {
         if (effTier == DayTier.TIER_C && doneStudyCount >= tierStudyGoal && state.activeTimer == null) {
             val doneCount = tasks.count { state.tasks[it.id]?.status == TaskStatus.DONE }
             val skippedCount = tasks.count { state.tasks[it.id]?.status == TaskStatus.SKIPPED }
-            val tomorrowDawnMs = TimeFormat.toEpochMs(date.plusDays(1).atTime(5, 30))
+            val tomorrowDawnMs = nextDayDawnEpochMs(date)
             return StageState.DayFinished(
                 doneCount = doneCount,
                 skippedCount = skippedCount,
@@ -949,7 +984,7 @@ object StateEngine {
         // 3. All tasks for today are done/skipped/expired
         val doneCount = tasks.count { state.tasks[it.id]?.status == TaskStatus.DONE }
         val skippedCount = tasks.count { state.tasks[it.id]?.status == TaskStatus.SKIPPED }
-        val tomorrowDawnMs = TimeFormat.toEpochMs(date.plusDays(1).atTime(5, 0))
+        val tomorrowDawnMs = nextDayDawnEpochMs(date)
         return StageState.DayFinished(
             doneCount = doneCount,
             skippedCount = skippedCount,
@@ -1070,42 +1105,6 @@ object StateEngine {
             ),
         )
     }
-
-    fun toggleStreakPillar(state: AppState, index: Int): AppState {
-        val list = state.streak.todayPillars.toMutableList()
-        while (list.size < Seed.STREAK_PILLARS.size) list.add(false)
-        if (index in list.indices) {
-            list[index] = !list[index]
-        }
-        return state.copy(streak = state.streak.copy(todayPillars = list, resetNotice = false))
-    }
-
-    fun confirmStreakToday(state: AppState, today: LocalDate): AppState {
-        val todayStr = today.toString()
-        if (state.streak.lastConfirmedDate == todayStr) return state
-        val nextCurrent = state.streak.current + 1
-        val nextBest = maxOf(state.streak.best, nextCurrent)
-        return state.copy(
-            focusXp = state.focusXp + 40,
-            focusXpToday = state.focusXpToday + 40,
-            streak = state.streak.copy(
-                current = nextCurrent,
-                best = nextBest,
-                lastConfirmedDate = todayStr,
-                todayPillars = List(Seed.STREAK_PILLARS.size) { true },
-                resetNotice = false,
-            ),
-        )
-    }
-
-    fun resetStreak(state: AppState): AppState = state.copy(
-        streak = state.streak.copy(
-            current = 0,
-            lastConfirmedDate = "",
-            todayPillars = List(Seed.STREAK_PILLARS.size) { false },
-            resetNotice = true,
-        ),
-    )
 
     fun logReadingSession(state: AppState, minutes: Int, toPage: Int, today: LocalDate): AppState {
         val cleanMin = minutes.coerceIn(1, 600)

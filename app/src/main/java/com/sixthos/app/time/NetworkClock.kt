@@ -82,6 +82,22 @@ object NetworkClock {
     private val _status = MutableStateFlow(ClockSyncStatus())
     val status: StateFlow<ClockSyncStatus> = _status.asStateFlow()
 
+    @Volatile
+    private var onDriftAdjusted: (() -> Unit)? = null
+
+    /** Called when an internet sync shifts the clock enough that OS alarms must be re-anchored. */
+    fun setOnDriftAdjustedListener(listener: () -> Unit) {
+        onDriftAdjusted = listener
+    }
+
+    /**
+     * Translates an internet-synced epoch timestamp into the device's wall-clock domain
+     * (System.currentTimeMillis()) so AlarmManager and notification chronometers fire at the
+     * right moment even when the phone's own clock has drifted.
+     */
+    fun toDeviceWallMillis(networkEpochMs: Long): Long =
+        System.currentTimeMillis() + (networkEpochMs - nowMillis())
+
     fun init(context: Context) {
         val appCtx = context.applicationContext
         if (prefs == null) {
@@ -167,6 +183,12 @@ object NetworkClock {
                     val (serverEpochMs, elapsedAtSample, source) = result
                     val wallNow = System.currentTimeMillis()
                     val offsetMs = serverEpochMs - wallNow
+                    val prevStatus = _status.value
+                    val driftChanged = if (prevStatus.synced) {
+                        kotlin.math.abs(offsetMs - prevStatus.offsetMs) >= 1_500L
+                    } else {
+                        kotlin.math.abs(offsetMs) >= 1_500L
+                    }
                     baseEpochMs = serverEpochMs
                     baseElapsedMs = elapsedAtSample
                     hasValidBootSync = true
@@ -183,6 +205,9 @@ object NetworkClock {
                         syncing = false,
                         source = source,
                     )
+                    if (driftChanged) {
+                        runCatching { onDriftAdjusted?.invoke() }
+                    }
                 } else {
                     _status.value = _status.value.copy(syncing = false)
                 }

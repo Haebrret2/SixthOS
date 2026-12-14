@@ -84,6 +84,7 @@ import com.sixthos.app.domain.StateEngine
 import com.sixthos.app.domain.TimeFormat
 import com.sixthos.app.ui.AppActions
 import com.sixthos.app.ui.components.AtmosphericBackdrop
+import com.sixthos.app.ui.components.AnimatedProgressTrack
 import com.sixthos.app.ui.components.CategoryVisuals
 import com.sixthos.app.ui.components.ConfirmActionDialog
 import com.sixthos.app.ui.components.HeroSpecularCard
@@ -127,7 +128,7 @@ fun TodayScreen(
     }
     val tierGoal = remember(effectiveTier) { StateEngine.targetStudyGoalForTier(effectiveTier) }
     val tasks = remember(state.templateOverride, state.examEveMode, state.examPeriodMode, state.monthExams, state.dayTier, effectiveTier, today) {
-        StateEngine.todayTasks(state, today)
+        StateEngine.todayTasks(state, today, nowMin)
     }
     val upcomingExam = remember(state.monthExams, state.examPeriodMode, today) {
         if (state.examPeriodMode) StateEngine.nextUpcomingExam(state, today) else null
@@ -194,6 +195,7 @@ fun TodayScreen(
                 }
             },
             onPomodoroPhaseTick = { actions.syncPomodoroAdvance() },
+            onBlockExpired = { actions.syncWithClock() },
         )
     }
 
@@ -261,21 +263,11 @@ fun TodayScreen(
                             color = if (doneStudyCount >= tierGoal) SixthPalette.Emerald else SixthPalette.TextPrimary,
                         )
                     }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(5.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.08f)),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(dayProgress.coerceIn(0.03f, 1f))
-                                .height(5.dp)
-                                .clip(CircleShape)
-                                .background(if (doneStudyCount >= tierGoal) SixthPalette.Emerald else stageAccent),
-                        )
-                    }
+                    AnimatedProgressTrack(
+                        progress = dayProgress,
+                        accent = if (doneStudyCount >= tierGoal) SixthPalette.Emerald else stageAccent,
+                        height = 5.5.dp,
+                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -473,6 +465,14 @@ fun TodayScreen(
                                 text = task.title,
                                 style = SixthType.ScreenTitle,
                             )
+                            if (task.hint.isNotBlank() && !(task.category == TaskCategory.STUDY && examPeriodActive)) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = task.hint,
+                                    style = SixthType.Micro,
+                                    color = SixthPalette.TextSecondary,
+                                )
+                            }
 
                             // Optional 1-tap Lecture Linker (ONLY outside exam period mode!)
                             if (task.category == TaskCategory.STUDY && !examPeriodActive) {

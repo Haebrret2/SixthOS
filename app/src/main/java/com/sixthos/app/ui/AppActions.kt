@@ -245,19 +245,6 @@ class AppActions(
         }
     }
 
-    fun toggleStreakPillar(index: Int) {
-        Repository.update { s -> StateEngine.toggleStreakPillar(s, index) }
-    }
-
-    fun confirmStreakToday() {
-        Repository.update { s -> StateEngine.confirmStreakToday(s, NetworkClock.today()) }
-        onShowMessage("تم تثبيت يوم صفاء جديد (+40 نقطة تركيز)")
-    }
-
-    fun resetStreak() {
-        Repository.update { s -> StateEngine.resetStreak(s) }
-    }
-
     fun dismissStreakNotice() {
         Repository.update { s -> s.copy(streak = s.streak.copy(resetNotice = false)) }
     }

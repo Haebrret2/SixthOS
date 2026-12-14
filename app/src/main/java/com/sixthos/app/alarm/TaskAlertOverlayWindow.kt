@@ -10,12 +10,14 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -23,6 +25,7 @@ import android.widget.TextView
 import androidx.core.content.res.ResourcesCompat
 import com.sixthos.app.MainActivity
 import com.sixthos.app.R
+import com.sixthos.app.data.AlarmCategory
 import com.sixthos.app.data.AlarmOccurrence
 
 /**
@@ -64,12 +67,30 @@ object TaskAlertOverlayWindow {
                     setPadding(dp(18), dp(14), dp(18), dp(10))
                 }
 
+                val accentColor = Color.parseColor(
+                    when (occurrence.category) {
+                        AlarmCategory.DAWN -> "#F59E0B"
+                        AlarmCategory.NAP -> "#A78BFA"
+                        AlarmCategory.WORKOUT -> "#10B981"
+                        AlarmCategory.READING -> "#F472B6"
+                        AlarmCategory.CYBER -> "#38BDF8"
+                        AlarmCategory.CUSTOM -> "#2DD4BF"
+                        AlarmCategory.STUDY -> "#5B7CFA"
+                    },
+                )
+                fun accentAlpha(alpha: Int): Int = Color.argb(
+                    alpha,
+                    Color.red(accentColor),
+                    Color.green(accentColor),
+                    Color.blue(accentColor),
+                )
+
                 val cardBg = GradientDrawable(
                     GradientDrawable.Orientation.TOP_BOTTOM,
                     intArrayOf(Color.parseColor("#F5141B2D"), Color.parseColor("#F70B0F1A")),
                 ).apply {
                     cornerRadius = dp(24).toFloat()
-                    setStroke(dp(1) + 1, Color.parseColor("#805B7CFA"))
+                    setStroke(dp(1) + 1, accentAlpha(0x88))
                 }
 
                 val card = LinearLayout(appCtx).apply {
@@ -88,11 +109,11 @@ object TaskAlertOverlayWindow {
                 }
                 val badgeBg = GradientDrawable().apply {
                     cornerRadius = dp(50).toFloat()
-                    setColor(Color.parseColor("#2A5B7CFA"))
+                    setColor(accentAlpha(0x2A))
                 }
                 val badgeText = TextView(appCtx).apply {
                     text = occurrence.category.labelAr
-                    setTextColor(Color.parseColor("#8FA8FF"))
+                    setTextColor(accentColor)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                     typeface = boldFont ?: Typeface.DEFAULT_BOLD
                     background = badgeBg
@@ -151,7 +172,7 @@ object TaskAlertOverlayWindow {
                 }
                 val barFillBg = GradientDrawable().apply {
                     cornerRadius = dp(6).toFloat()
-                    setColor(Color.parseColor("#5B7CFA"))
+                    setColor(accentColor)
                 }
                 val barTrack = FrameLayout(appCtx).apply {
                     background = barTrackBg
@@ -265,6 +286,15 @@ object TaskAlertOverlayWindow {
                 windowManager = wm
                 rootView = container
 
+                card.alpha = 0f
+                card.translationY = -dp(22).toFloat()
+                card.animate()
+                    .alpha(1f)
+                    .translationY(0f)
+                    .setDuration(220L)
+                    .setInterpolator(DecelerateInterpolator())
+                    .start()
+
                 // Smooth shrinking 10-second bar animation
                 barTrack.post {
                     val fullW = barTrack.width.coerceAtLeast(1)
@@ -281,10 +311,10 @@ object TaskAlertOverlayWindow {
                 }
 
                 // Live 1-second remaining text updater
-                val startAt = System.currentTimeMillis()
+                val startAt = SystemClock.elapsedRealtime()
                 val updater = object : Runnable {
                     override fun run() {
-                        val remSec = ((durationMs - (System.currentTimeMillis() - startAt) + 999L) / 1000L)
+                        val remSec = ((durationMs - (SystemClock.elapsedRealtime() - startAt) + 999L) / 1000L)
                             .coerceAtLeast(0L)
                         countdownText.text = if (remSec > 0L) "ينطفئ بعد ${remSec}ث" else "انتهى"
                         if (remSec > 0L && rootView != null) {

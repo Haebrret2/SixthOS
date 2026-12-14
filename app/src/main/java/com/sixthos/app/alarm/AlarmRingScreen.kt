@@ -70,7 +70,7 @@ fun AlarmRingScreen(
     occurrence: AlarmOccurrence,
     isPreview: Boolean,
     canSnooze: Boolean,
-    ringEndsAtMs: Long = 0L,
+    ringEndsAtElapsedMs: Long = 0L,
     onDismissOnly: () -> Unit,
     onDismissAndStartTask: () -> Unit,
     onSnooze5Min: () -> Unit,
@@ -79,8 +79,8 @@ fun AlarmRingScreen(
     val accent = CategoryVisuals.alarmAccent(occurrence.category)
     val nowMs by rememberTickerMs(enabled = true, periodMs = 250L)
     val clockText = TimeFormat.formatClock(nowMs)
-    val autoStopSec = if (ringEndsAtMs > 0L) {
-        ((ringEndsAtMs - System.currentTimeMillis() + 999L) / 1000L).coerceIn(0L, 60L)
+    val autoStopSec = if (ringEndsAtElapsedMs > 0L && nowMs >= 0L) {
+        ((ringEndsAtElapsedMs - android.os.SystemClock.elapsedRealtime() + 999L) / 1000L).coerceIn(0L, 60L)
     } else {
         occurrence.durationSec.toLong()
     }

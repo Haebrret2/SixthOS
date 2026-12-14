@@ -19,45 +19,47 @@ class AlarmReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val appCtx = context.applicationContext
-        // Hold an immediate bridge wake-lock so XOS cannot re-freeze CPU before RingService starts!
-        val pm = appCtx.getSystemService(Context.POWER_SERVICE) as PowerManager
-        val bridgeLock = pm.newWakeLock(
-            PowerManager.PARTIAL_WAKE_LOCK,
-            "SixthOS::ReceiverBridgeLock",
-        ).apply {
-            setReferenceCounted(false)
-            runCatching { acquire(12_000L) }
-        }
+        // Hold a bridge wake-lock so XOS cannot re-freeze the CPU before RingService takes over.
+        acquireBridgeLock(appCtx)
+        var launchedRingService = false
 
         try {
             NetworkClock.init(appCtx)
             Repository.init(appCtx)
             NotificationHelper.ensureChannels(appCtx)
 
-            when (intent.action) {
+            launchedRingService = when (intent.action) {
                 AlarmScheduler.ACTION_ALARM -> handleAlarmTrigger(appCtx)
                 AlarmScheduler.ACTION_TIMER_END -> handleTimerEnd(appCtx)
-                AlarmScheduler.ACTION_QUICK_DONE -> handleQuickDone(appCtx)
-                AlarmScheduler.ACTION_QUICK_SKIP -> handleQuickSkip(appCtx)
+                AlarmScheduler.ACTION_QUICK_DONE -> {
+                    handleQuickDone(appCtx)
+                    false
+                }
+                AlarmScheduler.ACTION_QUICK_SKIP -> {
+                    handleQuickSkip(appCtx)
+                    false
+                }
+                else -> false
             }
         } finally {
-            // Keep bridge lock alive for 1.5s if RingService was started, or let timeout/RingService take over
-            if (RingService.currentAlarm.value == null) {
-                runCatching { if (bridgeLock.isHeld) bridgeLock.release() }
-            }
+            // When RingService was launched it releases the bridge lock itself right after
+            // acquiring its own locks (the 8s timeout is only a safety net).
+            if (!launchedRingService) releaseBridgeLock()
         }
     }
 
-    private fun handleAlarmTrigger(context: Context) {
+    /** @return true when RingService was started (it then owns the wake-lock handoff). */
+    private fun handleAlarmTrigger(context: Context): Boolean {
         val now = NetworkClock.nowDateTime()
         val nowMs = TimeFormat.toEpochMs(now)
 
-        // CRITICAL FIX: Evaluate due occurrences BEFORE syncWithClock marks the starting task ACTIVE!
+        // Evaluate due occurrences BEFORE syncWithClock marks the starting task ACTIVE!
         val rolled = StateEngine.rolloverIfNeeded(Repository.state.value, now.toLocalDate())
         val allBeforeSync = AlarmScheduler.computeOccurrences(rolled, now)
         val due = allBeforeSync.filter { it.triggerAtMs <= nowMs + 20_000L }
 
         val synced = StateEngine.syncWithClock(rolled, now).state
+        var launched = false
         if (due.isNotEmpty()) {
             val dueKeys = due.map { it.key }.toSet()
             val dueSnoozeIds = due.filter { it.isSnooze }.map { it.id }.toSet()
@@ -68,24 +70,31 @@ class AlarmReceiver : BroadcastReceiver() {
                 ),
             )
             val occ = due.last()
-            RingService.start(context, occ.copy(durationSec = 10))
+            if (occ.style == AlarmStyle.NOTIFY) {
+                NotificationHelper.postTaskAlert(context, occ.label, occ.subtitle.ifBlank { occ.category.labelAr })
+            } else {
+                RingService.start(context, occ.copy(durationSec = 10))
+                launched = true
+            }
         } else {
             Repository.replaceState(synced)
         }
 
         AlarmScheduler.rescheduleAlarms(context)
         AlarmScheduler.rescheduleTimerAlert(context)
+        return launched
     }
 
-    private fun handleTimerEnd(context: Context) {
+    private fun handleTimerEnd(context: Context): Boolean {
         val now = NetworkClock.nowDateTime()
         val nowMs = TimeFormat.toEpochMs(now)
+        val nowMin = TimeFormat.minOfDay(now)
         val state = Repository.state.value
         val rawTimer = state.activeTimer ?: run {
             AlarmScheduler.syncAndScheduleAll(context)
-            return
+            return false
         }
-        val todayTasks = StateEngine.todayTasks(state, now.toLocalDate())
+        val todayTasks = StateEngine.todayTasks(state, now.toLocalDate(), nowMin)
         val currentTask = todayTasks.firstOrNull { it.id == rawTimer.taskId }
         val taskTitle = currentTask?.title ?: "المهمة الحالية"
 
@@ -112,14 +121,14 @@ class AlarmReceiver : BroadcastReceiver() {
             )
             RingService.start(context, occ)
             AlarmScheduler.rescheduleTimerAlert(context)
-            return
+            return true
         }
 
-        // Task time ended! Automatically expire current task and swap to the next station!
+        // Task time ended: automatically expire the current task and swap to the next station.
         val syncOutcome = StateEngine.syncWithClock(state, now.plusSeconds(2))
         val nextTask = syncOutcome.enteredTask
 
-        // Also mark nextTask's start key as fired so it doesn't double-ring 1 second later
+        // Mark the next task's start key as fired so it doesn't double-ring a second later.
         val nextFiredKeys = if (nextTask != null) {
             val (effS, _) = StateEngine.effectiveTimes(nextTask, todayTasks, syncOutcome.state.alarmShift)
             val k = "${now.toLocalDate()}_${nextTask.id}_${TimeFormat.formatMinOfDay(effS)}"
@@ -156,6 +165,7 @@ class AlarmReceiver : BroadcastReceiver() {
         RingService.start(context, occ)
         AlarmScheduler.rescheduleAlarms(context)
         AlarmScheduler.rescheduleTimerAlert(context)
+        return true
     }
 
     private fun handleQuickDone(context: Context) {
@@ -176,5 +186,28 @@ class AlarmReceiver : BroadcastReceiver() {
         }
         AlarmScheduler.rescheduleAlarms(context)
         AlarmScheduler.rescheduleTimerAlert(context)
+    }
+
+    companion object {
+        @Volatile
+        private var bridgeWakeLock: PowerManager.WakeLock? = null
+
+        @Synchronized
+        fun acquireBridgeLock(context: Context, timeoutMs: Long = 8_000L) {
+            runCatching {
+                val pm = context.applicationContext.getSystemService(Context.POWER_SERVICE) as PowerManager
+                val lock = bridgeWakeLock ?: pm.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK,
+                    "SixthOS::ReceiverBridgeLock",
+                ).apply { setReferenceCounted(false) }
+                bridgeWakeLock = lock
+                lock.acquire(timeoutMs)
+            }
+        }
+
+        @Synchronized
+        fun releaseBridgeLock() {
+            runCatching { bridgeWakeLock?.let { if (it.isHeld) it.release() } }
+        }
     }
 }

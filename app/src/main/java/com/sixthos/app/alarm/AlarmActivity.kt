@@ -41,7 +41,7 @@ class AlarmActivity : ComponentActivity() {
         setContent {
             SixthTheme {
                 val alarm by RingService.currentAlarm.collectAsStateWithLifecycle()
-                val ringEndsAtMs by RingService.ringEndsAtMs.collectAsStateWithLifecycle()
+                val ringEndsAtElapsedMs by RingService.ringEndsAtElapsedMs.collectAsStateWithLifecycle()
                 val state by Repository.state.collectAsStateWithLifecycle()
 
                 LaunchedEffect(alarm) {
@@ -55,7 +55,7 @@ class AlarmActivity : ComponentActivity() {
                     occurrence = occ,
                     isPreview = false,
                     canSnooze = canSnooze,
-                    ringEndsAtMs = ringEndsAtMs,
+                    ringEndsAtElapsedMs = ringEndsAtElapsedMs,
                     onDismissOnly = {
                         RingService.stop(applicationContext)
                         finish()

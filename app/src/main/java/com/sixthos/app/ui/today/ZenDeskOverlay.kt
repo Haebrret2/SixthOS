@@ -37,6 +37,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -76,6 +79,7 @@ fun ZenDeskOverlay(
     onTogglePaperCheck: (Boolean) -> Unit,
     onCompleteTask: () -> Unit,
     onPomodoroPhaseTick: () -> Unit,
+    onBlockExpired: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -106,6 +110,15 @@ fun ZenDeskOverlay(
             modifier = Modifier
                 .fillMaxSize()
                 .background(SixthPalette.ZenAbyss)
+                .drawBehind {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(accent.copy(alpha = 0.12f), Color.Transparent),
+                            center = Offset(size.width * 0.5f, size.height * 0.45f),
+                            radius = size.minDimension * 0.75f,
+                        ),
+                    )
+                }
                 .safeDrawingPadding()
                 .padding(horizontal = 24.dp, vertical = 16.dp),
         ) {
@@ -164,6 +177,7 @@ fun ZenDeskOverlay(
                                 accent = accent,
                                 onPomodoroPhaseTick = onPomodoroPhaseTick,
                                 dialSize = 236.dp,
+                                onBlockExpired = onBlockExpired,
                             )
                         }
                         Column(
@@ -221,6 +235,7 @@ fun ZenDeskOverlay(
                             accent = accent,
                             onPomodoroPhaseTick = onPomodoroPhaseTick,
                             dialSize = 250.dp,
+                            onBlockExpired = onBlockExpired,
                         )
 
                         ZenDeskControlsOnly(

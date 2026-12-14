@@ -1,6 +1,12 @@
 package com.sixthos.app.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -23,7 +29,6 @@ import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.OpenInFull
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
@@ -44,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -52,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sixthos.app.alarm.AlarmScheduler
 import com.sixthos.app.data.ActiveTimer
+import com.sixthos.app.data.PomoPhase
 import com.sixthos.app.data.Repository
 import com.sixthos.app.data.TimerMode
 import com.sixthos.app.domain.StateEngine
@@ -155,8 +162,8 @@ fun AppRoot(openTodaySignal: Int = 0) {
             ) {
                 val activeTimer = state.activeTimer
                 if (activeTimer != null && currentTab != AppTab.TODAY) {
-                    val activeTask = remember(activeTimer.taskId, state.templateOverride, nowMinute.toLocalDate()) {
-                        StateEngine.todayTasks(state, nowMinute.toLocalDate())
+                    val activeTask = remember(activeTimer.taskId, state.templateOverride, state.dayTier, state.examPeriodMode, nowMinute) {
+                        StateEngine.todayTasks(state, nowMinute.toLocalDate(), TimeFormat.minOfDay(nowMinute))
                             .firstOrNull { it.id == activeTimer.taskId }
                     }
                     if (activeTask != null) {
@@ -178,7 +185,20 @@ fun AppRoot(openTodaySignal: Int = 0) {
                     }
                 }
 
-                HorizontalDivider(thickness = 0.75.dp, color = SixthPalette.HairlineBorder)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    Color.White.copy(alpha = 0.03f),
+                                    Color.White.copy(alpha = 0.14f),
+                                    Color.White.copy(alpha = 0.03f),
+                                ),
+                            ),
+                        ),
+                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -215,7 +235,12 @@ fun AppRoot(openTodaySignal: Int = 0) {
                                     .width(52.dp)
                                     .height(28.dp)
                                     .clip(CircleShape)
-                                    .background(pillBg),
+                                    .background(pillBg)
+                                    .border(
+                                        0.8.dp,
+                                        if (selected) SixthPalette.Blue.copy(alpha = 0.32f) else Color.Transparent,
+                                        CircleShape,
+                                    ),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
@@ -239,7 +264,15 @@ fun AppRoot(openTodaySignal: Int = 0) {
                 .statusBarsPadding()
                 .padding(bottom = innerPadding.calculateBottomPadding()),
         ) {
-            when (currentTab) {
+            AnimatedContent(
+                targetState = currentTab,
+                transitionSpec = {
+                    (fadeIn(tween(200)) + scaleIn(initialScale = 0.985f, animationSpec = tween(200))) togetherWith
+                        fadeOut(tween(140))
+                },
+                label = "tabSwitch",
+            ) { tab ->
+                when (tab) {
                 AppTab.TODAY -> TodayScreen(
                     state = state,
                     nowMinute = nowMinute,
@@ -271,6 +304,7 @@ fun AppRoot(openTodaySignal: Int = 0) {
                     actions = actions,
                     onOpenSettings = { showSettings = true },
                 )
+                }
             }
         }
     }
@@ -298,30 +332,54 @@ fun FloatingMiniTimerPill(
     val effectiveNow = timer.pausedAtMs ?: nowMs
     val targetEnd = if (timer.mode == TimerMode.POMODORO) minOf(timer.blockEndMs, timer.pomoPhaseEndMs) else timer.blockEndMs
     val remText = TimeFormat.formatCountdown(targetEnd - effectiveNow)
+    val totalSpanMs = when {
+        timer.mode == TimerMode.MICRO_15 -> (timer.blockEndMs - timer.startedAtMs).coerceAtLeast(StateEngine.MICRO_15_MS)
+        timer.mode == TimerMode.POMODORO && timer.pomoPhase == PomoPhase.REST -> StateEngine.POMO_REST_MS
+        timer.mode == TimerMode.POMODORO -> StateEngine.POMO_WORK_MS
+        else -> (timer.blockEndMs - timer.startedAtMs).coerceAtLeast(60_000L)
+    }
+    val progress = (1f - ((targetEnd - effectiveNow).coerceAtLeast(0L).toFloat() / totalSpanMs.toFloat())).coerceIn(0f, 1f)
+    val pillShape = RoundedCornerShape(16.dp)
 
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 20.dp, vertical = 8.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(pillShape)
             .background(SixthPalette.Level2Hero)
-            .border(0.8.dp, SixthPalette.HairlineStrong, RoundedCornerShape(16.dp))
-            .tactileClickable(onClick = onOpenToday)
-            .padding(horizontal = 12.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+            .border(0.8.dp, accent.copy(alpha = 0.32f), pillShape)
+            .tactileClickable(onClick = onOpenToday),
     ) {
-        SquircleIconBadge(icon = icon, accent = accent, size = 32.dp, iconSize = 17.dp)
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = SixthType.Micro, color = SixthPalette.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                text = if (isPaused) "متوقف مؤقتاً · $remText" else "جارية الآن · $remText",
-                style = SixthType.Micro,
-                color = accent,
-            )
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            SquircleIconBadge(icon = icon, accent = accent, size = 32.dp, iconSize = 17.dp)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = SixthType.Micro, color = SixthPalette.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    text = if (isPaused) "متوقف مؤقتاً · $remText" else "جارية الآن · $remText",
+                    style = SixthType.Micro,
+                    color = accent,
+                )
+            }
+            IconButton(onClick = onOpenZen, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Rounded.OpenInFull, contentDescription = "وضع التركيز الغامر", tint = SixthPalette.TextPrimary, modifier = Modifier.size(16.dp))
+            }
         }
-        IconButton(onClick = onOpenZen, modifier = Modifier.size(32.dp)) {
-            Icon(Icons.Rounded.OpenInFull, contentDescription = "وضع التركيز الغامر", tint = SixthPalette.TextPrimary, modifier = Modifier.size(16.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(2.5.dp)
+                .background(Color.White.copy(alpha = 0.07f)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(progress.coerceAtLeast(0.01f))
+                    .height(2.5.dp)
+                    .background(accent),
+            )
         }
     }
 }

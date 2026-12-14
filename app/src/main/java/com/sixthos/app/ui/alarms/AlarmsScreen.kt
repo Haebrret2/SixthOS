@@ -389,7 +389,7 @@ fun AlarmsScreen(
                         ReadinessRow(
                             icon = Icons.AutoMirrored.Rounded.VolumeUp,
                             title = "صوت المنبهات (${TimeFormat.formatPercent(readiness.alarmVolumePercent)})",
-                            ok = readiness.alarmVolumePercent >= 50,
+                            ok = readiness.volumeOk,
                             onFix = {
                                 runCatching { context.startActivity(Intent(Settings.ACTION_SOUND_SETTINGS)) }
                             },

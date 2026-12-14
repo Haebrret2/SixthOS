@@ -9,6 +9,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -67,7 +68,7 @@ class RingService : Service() {
         NotificationHelper.ensureChannels(this)
         val durationMs = occ.durationSec.coerceIn(5, 60) * 1000L
         _currentAlarm.value = occ
-        _ringEndsAtMs.value = System.currentTimeMillis() + durationMs
+        _ringEndsAtElapsedMs.value = SystemClock.elapsedRealtime() + durationMs
 
         val fullScreenIntent = Intent(this, AlarmActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -99,7 +100,7 @@ class RingService : Service() {
             .setAutoCancel(false)
             .setFullScreenIntent(fullScreenPi, true)
             .setContentIntent(fullScreenPi)
-            .addAction(0, "إيقاف فوري ✕", stopPi)
+            .addAction(0, "إيقاف فوري", stopPi)
             .build()
 
         if (Build.VERSION.SDK_INT >= 29) {
@@ -113,6 +114,7 @@ class RingService : Service() {
         }
 
         acquireWakeLock(durationMs + 5_000L)
+        AlarmReceiver.releaseBridgeLock()
         SoundPlayer.startLoop(occ.ringtone)
         startVibration()
 
@@ -200,7 +202,7 @@ class RingService : Service() {
         stopVibration()
         releaseWakeLock()
         _currentAlarm.value = null
-        _ringEndsAtMs.value = 0L
+        _ringEndsAtElapsedMs.value = 0L
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -212,7 +214,7 @@ class RingService : Service() {
         stopVibration()
         releaseWakeLock()
         _currentAlarm.value = null
-        _ringEndsAtMs.value = 0L
+        _ringEndsAtElapsedMs.value = 0L
         super.onDestroy()
     }
 
@@ -224,8 +226,9 @@ class RingService : Service() {
         private val _currentAlarm = MutableStateFlow<AlarmOccurrence?>(null)
         val currentAlarm: StateFlow<AlarmOccurrence?> = _currentAlarm.asStateFlow()
 
-        private val _ringEndsAtMs = MutableStateFlow(0L)
-        val ringEndsAtMs: StateFlow<Long> = _ringEndsAtMs.asStateFlow()
+        private val _ringEndsAtElapsedMs = MutableStateFlow(0L)
+        /** Monotonic (SystemClock.elapsedRealtime) deadline so wall-clock jumps never affect the ring. */
+        val ringEndsAtElapsedMs: StateFlow<Long> = _ringEndsAtElapsedMs.asStateFlow()
 
         fun start(context: Context, occurrence: AlarmOccurrence) {
             val json = Repository.json.encodeToString(AlarmOccurrence.serializer(), occurrence)

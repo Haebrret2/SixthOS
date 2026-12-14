@@ -1,6 +1,8 @@
 package com.sixthos.app.ui.discipline
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -50,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -65,6 +69,7 @@ import com.sixthos.app.domain.StateEngine
 import com.sixthos.app.domain.TimeFormat
 import com.sixthos.app.ui.AppActions
 import com.sixthos.app.ui.components.AnimatedMetricText
+import com.sixthos.app.ui.components.AnimatedProgressTrack
 import com.sixthos.app.ui.components.AtmosphericBackdrop
 import com.sixthos.app.ui.components.ConfirmActionDialog
 import com.sixthos.app.ui.components.HeroSpecularCard
@@ -95,8 +100,10 @@ fun DisciplineScreen(
     val today = nowMinute.toLocalDate()
     val todayStr = today.toString()
 
-    val gate = remember(state.tasks, today) { StateEngine.studyGate(state, today) }
-    val tasks = remember(state.templateOverride, state.examEveMode, today) { StateEngine.todayTasks(state, today) }
+    val gate = remember(state.tasks, today) { StateEngine.studyGate(state, today, TimeFormat.minOfDay(nowMinute)) }
+    val tasks = remember(state.templateOverride, state.examEveMode, state.dayTier, state.activeTimer, today, nowMinute) {
+        StateEngine.todayTasks(state, today, TimeFormat.minOfDay(nowMinute))
+    }
     val readingTask = remember(tasks) { tasks.firstOrNull { it.category == TaskCategory.READING } }
     val cyberTask = remember(tasks) { tasks.firstOrNull { it.category == TaskCategory.CYBER } }
     val cyberLocked = remember(cyberTask, state, today) {
@@ -104,9 +111,6 @@ fun DisciplineScreen(
     }
 
     val level = remember(state.focusXp) { StateEngine.levelInfo(state.focusXp) }
-    val streakConfirmedToday = state.streak.lastConfirmedDate == todayStr
-    val allPillarsChecked = state.streak.todayPillars.size >= Seed.STREAK_PILLARS.size &&
-        state.streak.todayPillars.all { it }
 
     val absenceRemaining = (state.absence.maxDays - state.absence.daysUsed).coerceAtLeast(0)
     val absenceAccent = when {
@@ -165,21 +169,11 @@ fun DisciplineScreen(
                         }
                     }
                     Spacer(Modifier.height(14.dp))
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.08f)),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(level.progress.coerceIn(0.04f, 1f))
-                                .height(6.dp)
-                                .clip(CircleShape)
-                                .background(SixthPalette.Amber),
-                        )
-                    }
+                    AnimatedProgressTrack(
+                        progress = level.progress.coerceAtLeast(0.04f),
+                        accent = SixthPalette.Amber,
+                        height = 6.dp,
+                    )
                 }
             }
 
@@ -199,9 +193,11 @@ fun DisciplineScreen(
                             SquircleIconBadge(icon = Icons.Rounded.LocalFireDepartment, accent = SixthPalette.Amber, size = 34.dp, iconSize = 18.dp)
                             Text("الصفاء الذهني", style = SixthType.Micro)
                         }
-                        Spacer(Modifier.weight(1f))
-                        AnimatedMetricText(value = "${state.streak.current} يوم", style = SixthType.BentoKpi)
-                        Text("الأفضل: ${state.streak.best} يوم", style = SixthType.Micro, color = SixthPalette.TextMuted)
+                        Spacer(Modifier.height(14.dp))
+                        Column {
+                            AnimatedMetricText(value = "${state.streak.current} يوم", style = SixthType.BentoKpi)
+                            Text("الأفضل: ${state.streak.best} يوم", style = SixthType.Micro, color = SixthPalette.TextMuted)
+                        }
                     }
 
                     // Tile 2: رصيد الغياب
@@ -214,13 +210,15 @@ fun DisciplineScreen(
                             SquircleIconBadge(icon = Icons.Rounded.School, accent = absenceAccent, size = 34.dp, iconSize = 18.dp)
                             MiniDangerMeter(used = state.absence.daysUsed, max = state.absence.maxDays, accent = absenceAccent)
                         }
-                        Spacer(Modifier.weight(1f))
-                        AnimatedMetricText(
-                            value = TimeFormat.bidiLtr("${state.absence.daysUsed}/${state.absence.maxDays}"),
-                            style = SixthType.BentoKpi,
-                            color = if (state.absence.daysUsed >= 18) SixthPalette.Rose else SixthPalette.TextPrimary,
-                        )
-                        Text("متبقٍ $absenceRemaining يوم", style = SixthType.Micro, color = SixthPalette.TextMuted)
+                        Spacer(Modifier.height(14.dp))
+                        Column {
+                            AnimatedMetricText(
+                                value = TimeFormat.bidiLtr("${state.absence.daysUsed}/${state.absence.maxDays}"),
+                                style = SixthType.BentoKpi,
+                                color = if (state.absence.daysUsed >= 18) SixthPalette.Rose else SixthPalette.TextPrimary,
+                            )
+                            Text("متبقٍ $absenceRemaining يوم", style = SixthType.Micro, color = SixthPalette.TextMuted)
+                        }
                     }
                 }
             }
@@ -460,6 +458,12 @@ fun DisciplineScreen(
                         Icon(Icons.Rounded.Edit, contentDescription = "تعديل الكتاب", tint = SixthPalette.TextSecondary, modifier = Modifier.size(18.dp))
                     }
                 }
+                Spacer(Modifier.height(10.dp))
+                AnimatedProgressTrack(
+                    progress = readingPercent / 100f,
+                    accent = SixthPalette.Pink,
+                    height = 4.5.dp,
+                )
                 Spacer(Modifier.height(14.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (readingTask != null) {
@@ -585,8 +589,16 @@ fun DisciplineScreen(
                 ) {
                     for (rec in bars) {
                         val isToday = rec.date == todayStr
-                        val frac = (rec.ratePercent.coerceIn(6, 100) / 100f)
-                        val barColor = if (isToday) SixthPalette.Blue else SixthPalette.SurfaceElevated
+                        val frac by animateFloatAsState(
+                            targetValue = rec.ratePercent.coerceIn(6, 100) / 100f,
+                            animationSpec = spring(dampingRatio = 0.82f, stiffness = 240f),
+                            label = "dayBar",
+                        )
+                        val barBrush = if (isToday) {
+                            Brush.verticalGradient(listOf(SixthPalette.Cyan, SixthPalette.Blue))
+                        } else {
+                            Brush.verticalGradient(listOf(SixthPalette.SurfaceElevated, SixthPalette.RecessedSurface))
+                        }
                         Column(
                             modifier = Modifier.weight(1f),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -603,7 +615,12 @@ fun DisciplineScreen(
                                     .fillMaxWidth(0.55f)
                                     .height((66f * frac).dp)
                                     .clip(RoundedCornerShape(6.dp))
-                                    .background(barColor),
+                                    .background(barBrush)
+                                    .border(
+                                        0.8.dp,
+                                        if (isToday) Color.Transparent else SixthPalette.HairlineBorder,
+                                        RoundedCornerShape(6.dp),
+                                    ),
                             )
                             Spacer(Modifier.height(5.dp))
                             Text(
@@ -791,40 +808,30 @@ private fun BentoTile(
 ) {
     Column(
         modifier = modifier
-            .height(136.dp)
+            .heightIn(min = 138.dp)
             .pressScale()
             .clip(RoundedCornerShape(20.dp))
-            .background(SixthPalette.Level1Card)
+            .background(Brush.verticalGradient(listOf(Color(0xFF131A2B), SixthPalette.Level1Card)))
             .border(0.8.dp, SixthPalette.HairlineBorder, RoundedCornerShape(20.dp))
             .padding(16.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
         content = content,
     )
 }
 
 @Composable
 private fun MiniDangerMeter(used: Int, max: Int, accent: Color) {
-    val ratio = (used.toFloat() / max.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+    val ratio by animateFloatAsState(
+        targetValue = (used.toFloat() / max.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f),
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 220f),
+        label = "dangerMeter",
+    )
     Canvas(modifier = Modifier.size(28.dp)) {
         val stroke = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
         drawArc(Color(0xFF232836), -90f, 360f, false, style = stroke)
         if (ratio > 0f) {
             drawArc(accent, -90f, 360f * ratio, false, style = stroke)
         }
-    }
-}
-
-@Composable
-private fun MiniPercentageRing(percent: Int, accent: Color) {
-    val sweep = (percent.coerceIn(0, 100) / 100f) * 360f
-    Box(modifier = Modifier.size(32.dp), contentAlignment = Alignment.Center) {
-        Canvas(modifier = Modifier.size(32.dp)) {
-            val stroke = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
-            drawArc(Color(0xFF232836), -90f, 360f, false, style = stroke)
-            if (sweep > 0f) {
-                drawArc(accent, -90f, sweep, false, style = stroke)
-            }
-        }
-        Text(text = "$percent", style = SixthType.Micro, color = SixthPalette.TextSecondary)
     }
 }
 

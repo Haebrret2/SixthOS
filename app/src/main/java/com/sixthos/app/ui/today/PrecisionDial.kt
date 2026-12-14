@@ -1,5 +1,11 @@
 package com.sixthos.app.ui.today
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -72,7 +78,7 @@ fun ActiveTimerDial(
         timer.blockEndMs
     }
     val totalSpanMs = when {
-        timer.mode == TimerMode.MICRO_15 -> StateEngine.MICRO_15_MS
+        timer.mode == TimerMode.MICRO_15 -> (timer.blockEndMs - timer.startedAtMs).coerceAtLeast(StateEngine.MICRO_15_MS)
         timer.mode == TimerMode.POMODORO && timer.pomoPhase == PomoPhase.REST -> StateEngine.POMO_REST_MS
         timer.mode == TimerMode.POMODORO -> StateEngine.POMO_WORK_MS
         else -> (timer.blockEndMs - timer.startedAtMs).coerceAtLeast(60_000L)
@@ -80,12 +86,24 @@ fun ActiveTimerDial(
     val remainingMs = (targetEndMs - effectiveNow).coerceAtLeast(0L)
     val progress = (1f - (remainingMs.toFloat() / totalSpanMs.toFloat())).coerceIn(0f, 1f)
 
-    val phaseAccent = when {
-        isPaused -> SixthPalette.Amber
-        timer.mode == TimerMode.MICRO_15 -> SixthPalette.Cyan
-        timer.mode == TimerMode.POMODORO && timer.pomoPhase == PomoPhase.REST -> SixthPalette.Emerald
-        else -> accent
-    }
+    val phaseAccent by animateColorAsState(
+        targetValue = when {
+            isPaused -> SixthPalette.Amber
+            timer.mode == TimerMode.MICRO_15 -> SixthPalette.Cyan
+            timer.mode == TimerMode.POMODORO && timer.pomoPhase == PomoPhase.REST -> SixthPalette.Emerald
+            else -> accent
+        },
+        animationSpec = tween(350),
+        label = "dialAccent",
+    )
+    val breathTransition = rememberInfiniteTransition(label = "dialBreath")
+    val breathAnim by breathTransition.animateFloat(
+        initialValue = 0.10f,
+        targetValue = 0.19f,
+        animationSpec = infiniteRepeatable(tween(2600), RepeatMode.Reverse),
+        label = "dialBreathAlpha",
+    )
+    val breathAlpha = if (isPaused) 0.11f else breathAnim
     val phaseLabel = when {
         isPaused -> "متوقف مؤقتاً"
         timer.mode == TimerMode.MICRO_15 -> "شرارة ١٥ دقيقة"
@@ -106,7 +124,7 @@ fun ActiveTimerDial(
             // Soft radial ambient glow inside the dial
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(phaseAccent.copy(alpha = 0.13f), Color.Transparent),
+                    colors = listOf(phaseAccent.copy(alpha = breathAlpha), Color.Transparent),
                     center = center,
                     radius = outerR * 0.92f,
                 ),
@@ -146,6 +164,14 @@ fun ActiveTimerDial(
             val arcTopLeft = Offset(center.x - arcR, center.y - arcR)
             val arcSize = Size(arcR * 2f, arcR * 2f)
             val sweepAngle = 360f * progress
+
+            // Fine inner bezel hairline framing the digital readout
+            drawCircle(
+                color = Color.White.copy(alpha = 0.05f),
+                radius = arcR - 11.dp.toPx(),
+                center = center,
+                style = Stroke(width = 1.dp.toPx()),
+            )
 
             drawArc(
                 color = Color(0xFF1A2334),
