@@ -1,0 +1,24 @@
+# Portable SDK / Toolchain & Local Caches
+.sdk-cache/
+.gradle/
+.kotlin/
+build/
+app/build/
+local.properties
+
+# Personal Phone Progress Snapshots
+backups/
+
+# Local Prebuilt APK Binaries (attached via GitHub Releases instead)
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# IDE / OS Files
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+*.keystore
+*.jks

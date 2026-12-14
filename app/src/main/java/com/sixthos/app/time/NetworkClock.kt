@@ -1,0 +1,291 @@
+package com.sixthos.app.time
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.os.SystemClock
+import androidx.compose.runtime.Immutable
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.URL
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.util.concurrent.atomic.AtomicBoolean
+
+@Immutable
+data class ClockSyncStatus(
+    val synced: Boolean = false,
+    val offsetMs: Long = 0L,
+    val lastSyncWallMs: Long = 0L,
+    val syncing: Boolean = false,
+    val source: String = "",
+)
+
+/**
+ * Monotonic internet-synced internal clock anchored to SystemClock.elapsedRealtime()
+ * and locked to Asia/Baghdad (UTC+3) so phone clock drift or timezone glitches
+ * never scramble the student's daily schedule or task countdowns.
+ */
+object NetworkClock {
+    val BAGHDAD_ZONE: ZoneId = ZoneId.of("Asia/Baghdad")
+
+    private const val PREFS_NAME = "sixth_network_clock"
+    private const val KEY_SYNCED_EPOCH = "synced_epoch_ms"
+    private const val KEY_SYNCED_ELAPSED = "synced_elapsed_ms"
+    private const val KEY_OFFSET_MS = "offset_ms"
+    private const val KEY_SOURCE = "source"
+    private const val NTP_EPOCH_DELTA_SEC = 2_208_988_800L
+    private const val MIN_RESYNC_INTERVAL_MS = 3L * 60_000L
+
+    private val NTP_SERVERS = listOf(
+        "time.google.com",
+        "time.cloudflare.com",
+        "pool.ntp.org",
+    )
+    private val HTTP_TIME_URLS = listOf(
+        "https://www.google.com/generate_204",
+        "https://1.1.1.1/cdn-cgi/trace",
+    )
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val initialized = AtomicBoolean(false)
+    private val syncInFlight = AtomicBoolean(false)
+
+    @Volatile
+    private var prefs: SharedPreferences? = null
+
+    @Volatile
+    private var baseEpochMs: Long = 0L
+
+    @Volatile
+    private var baseElapsedMs: Long = 0L
+
+    @Volatile
+    private var hasValidBootSync: Boolean = false
+
+    private val _status = MutableStateFlow(ClockSyncStatus())
+    val status: StateFlow<ClockSyncStatus> = _status.asStateFlow()
+
+    fun init(context: Context) {
+        val appCtx = context.applicationContext
+        if (prefs == null) {
+            prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            restoreFromPrefs()
+        }
+        if (initialized.compareAndSet(false, true)) {
+            registerNetworkCallback(appCtx)
+            syncAsync(force = true)
+        }
+    }
+
+    private fun restoreFromPrefs() {
+        val p = prefs ?: return
+        val savedEpoch = p.getLong(KEY_SYNCED_EPOCH, 0L)
+        val savedElapsed = p.getLong(KEY_SYNCED_ELAPSED, 0L)
+        val savedOffset = p.getLong(KEY_OFFSET_MS, 0L)
+        val savedSource = p.getString(KEY_SOURCE, "").orEmpty()
+        val nowElapsed = SystemClock.elapsedRealtime()
+        // Valid only within the same device boot session and within 48 hours
+        if (savedEpoch > 1_700_000_000_000L && savedElapsed > 0L && nowElapsed >= savedElapsed) {
+            val ageMs = nowElapsed - savedElapsed
+            if (ageMs < 48L * 3_600_000L) {
+                baseEpochMs = savedEpoch
+                baseElapsedMs = savedElapsed
+                hasValidBootSync = true
+                _status.value = ClockSyncStatus(
+                    synced = true,
+                    offsetMs = savedOffset,
+                    lastSyncWallMs = savedEpoch,
+                    syncing = false,
+                    source = savedSource,
+                )
+            }
+        }
+    }
+
+    private fun registerNetworkCallback(context: Context) {
+        runCatching {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val req = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            cm.registerNetworkCallback(
+                req,
+                object : ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: Network) {
+                        syncAsync(force = false)
+                    }
+                },
+            )
+        }
+    }
+
+    fun nowMillis(): Long {
+        if (hasValidBootSync) {
+            val elapsed = SystemClock.elapsedRealtime()
+            if (elapsed >= baseElapsedMs) {
+                return baseEpochMs + (elapsed - baseElapsedMs)
+            }
+        }
+        return System.currentTimeMillis()
+    }
+
+    fun nowDateTime(): LocalDateTime =
+        Instant.ofEpochMilli(nowMillis()).atZone(BAGHDAD_ZONE).toLocalDateTime()
+
+    fun today(): LocalDate = nowDateTime().toLocalDate()
+
+    fun syncAsync(force: Boolean = false) {
+        val current = _status.value
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (!force && hasValidBootSync && (nowElapsed - baseElapsedMs) < MIN_RESYNC_INTERVAL_MS) {
+            return
+        }
+        if (!syncInFlight.compareAndSet(false, true)) return
+
+        _status.value = current.copy(syncing = true)
+        scope.launch {
+            try {
+                val result = querySntp() ?: queryHttpsDate()
+                if (result != null) {
+                    val (serverEpochMs, elapsedAtSample, source) = result
+                    val wallNow = System.currentTimeMillis()
+                    val offsetMs = serverEpochMs - wallNow
+                    baseEpochMs = serverEpochMs
+                    baseElapsedMs = elapsedAtSample
+                    hasValidBootSync = true
+                    prefs?.edit()
+                        ?.putLong(KEY_SYNCED_EPOCH, serverEpochMs)
+                        ?.putLong(KEY_SYNCED_ELAPSED, elapsedAtSample)
+                        ?.putLong(KEY_OFFSET_MS, offsetMs)
+                        ?.putString(KEY_SOURCE, source)
+                        ?.apply()
+                    _status.value = ClockSyncStatus(
+                        synced = true,
+                        offsetMs = offsetMs,
+                        lastSyncWallMs = serverEpochMs,
+                        syncing = false,
+                        source = source,
+                    )
+                } else {
+                    _status.value = _status.value.copy(syncing = false)
+                }
+            } finally {
+                syncInFlight.set(false)
+            }
+        }
+    }
+
+    private data class SyncSample(
+        val epochMs: Long,
+        val elapsedMs: Long,
+        val source: String,
+    )
+
+    private fun querySntp(): SyncSample? {
+        for (host in NTP_SERVERS) {
+            val sample = runCatching { querySingleNtp(host) }.getOrNull()
+            if (sample != null) return sample
+        }
+        return null
+    }
+
+    private fun querySingleNtp(host: String): SyncSample? {
+        val socket = DatagramSocket()
+        return try {
+            socket.soTimeout = 2500
+            val address = InetAddress.getByName(host)
+            val buffer = ByteArray(48)
+            buffer[0] = 0x1B // LI = 0, VN = 3, Mode = 3 (client)
+
+            val reqElapsed = SystemClock.elapsedRealtime()
+            val packet = DatagramPacket(buffer, buffer.size, address, 123)
+            socket.send(packet)
+
+            val response = DatagramPacket(buffer, buffer.size)
+            socket.receive(response)
+            val respElapsed = SystemClock.elapsedRealtime()
+
+            val transmitMs = readNtpTimestampMs(buffer, 40)
+            if (transmitMs < 1_700_000_000_000L) return null
+
+            val rttHalf = ((respElapsed - reqElapsed).coerceAtLeast(0L)) / 2L
+            SyncSample(
+                epochMs = transmitMs + rttHalf,
+                elapsedMs = respElapsed,
+                source = "NTP",
+            )
+        } finally {
+            runCatching { socket.close() }
+        }
+    }
+
+    private fun readNtpTimestampMs(buf: ByteArray, offset: Int): Long {
+        val seconds = readUnsigned32(buf, offset)
+        val fraction = readUnsigned32(buf, offset + 4)
+        val unixSeconds = seconds - NTP_EPOCH_DELTA_SEC
+        val fracMs = (fraction * 1000L) / 0x1_0000_0000L
+        return unixSeconds * 1000L + fracMs
+    }
+
+    private fun readUnsigned32(buf: ByteArray, offset: Int): Long {
+        val b0 = (buf[offset].toInt() and 0xFF).toLong()
+        val b1 = (buf[offset + 1].toInt() and 0xFF).toLong()
+        val b2 = (buf[offset + 2].toInt() and 0xFF).toLong()
+        val b3 = (buf[offset + 3].toInt() and 0xFF).toLong()
+        return (b0 shl 24) or (b1 shl 16) or (b2 shl 8) or b3
+    }
+
+    private fun queryHttpsDate(): SyncSample? {
+        for (urlStr in HTTP_TIME_URLS) {
+            val sample = runCatching {
+                val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "HEAD"
+                    connectTimeout = 3000
+                    readTimeout = 3000
+                    instanceFollowRedirects = false
+                }
+                try {
+                    val t0 = SystemClock.elapsedRealtime()
+                    conn.connect()
+                    val t1 = SystemClock.elapsedRealtime()
+                    val dateHeader = conn.getHeaderField("Date")
+                    val serverMs = if (!dateHeader.isNullOrBlank()) {
+                        ZonedDateTime.parse(dateHeader, DateTimeFormatter.RFC_1123_DATE_TIME)
+                            .toInstant()
+                            .toEpochMilli()
+                    } else {
+                        conn.date
+                    }
+                    if (serverMs < 1_700_000_000_000L) return@runCatching null
+                    val rttHalf = ((t1 - t0).coerceAtLeast(0L)) / 2L
+                    SyncSample(
+                        epochMs = serverMs + rttHalf,
+                        elapsedMs = t1,
+                        source = "HTTPS",
+                    )
+                } finally {
+                    conn.disconnect()
+                }
+            }.getOrNull()
+            if (sample != null) return sample
+        }
+        return null
+    }
+}

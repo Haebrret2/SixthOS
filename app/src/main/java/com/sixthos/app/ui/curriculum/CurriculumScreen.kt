@@ -1,0 +1,873 @@
+package com.sixthos.app.ui.curriculum
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.EventNote
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.sixthos.app.data.AppState
+import com.sixthos.app.data.LectureDef
+import com.sixthos.app.data.MistakeItem
+import com.sixthos.app.data.MonthExam
+import com.sixthos.app.data.Seed
+import com.sixthos.app.data.SubjectDef
+import com.sixthos.app.domain.TimeFormat
+import com.sixthos.app.ui.AppActions
+import com.sixthos.app.ui.components.AtmosphericBackdrop
+import com.sixthos.app.ui.components.ConfirmActionDialog
+import com.sixthos.app.ui.components.HeroSpecularCard
+import com.sixthos.app.ui.components.Level1Card
+import com.sixthos.app.ui.components.PrimaryButton
+import com.sixthos.app.ui.components.ScreenHeader
+import com.sixthos.app.ui.components.SegmentedPillBar
+import com.sixthos.app.ui.components.SixthTextField
+import com.sixthos.app.ui.components.SquircleIconBadge
+import com.sixthos.app.ui.components.StatusCapsule
+import com.sixthos.app.ui.components.rememberHaptics
+import com.sixthos.app.ui.components.tactileClickable
+import com.sixthos.app.ui.theme.SixthPalette
+import com.sixthos.app.ui.theme.SixthType
+import java.time.LocalDateTime
+import kotlin.math.roundToInt
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CurriculumScreen(
+    state: AppState,
+    nowMinute: LocalDateTime,
+    actions: AppActions,
+    onOpenSettings: () -> Unit,
+    onJumpToToday: () -> Unit,
+) {
+    val context = LocalContext.current
+    val haptics = rememberHaptics()
+    val today = nowMinute.toLocalDate()
+    val daysToMidYear = remember(today) {
+        TimeFormat.daysBetween(today, Seed.MID_YEAR_EXAM_DATE).coerceAtLeast(0)
+    }
+
+    var activeTab by rememberSaveable { mutableIntStateOf(0) }
+    var expandedSubjectId by rememberSaveable { mutableStateOf<String?>(null) }
+    var examsExpanded by rememberSaveable { mutableStateOf(true) }
+    var pendingLectureConfirm by remember { mutableStateOf<Pair<SubjectDef, LectureDef>?>(null) }
+    var editingExam by remember { mutableStateOf<MonthExam?>(null) }
+
+    var mistakeSubjectFilter by rememberSaveable { mutableStateOf("all") }
+    var onlyUnmastered by rememberSaveable { mutableStateOf(false) }
+    var showAddMistake by remember { mutableStateOf(false) }
+    var deletingMistake by remember { mutableStateOf<MistakeItem?>(null) }
+
+    val metrics = remember(state.curriculum, state.arabicOptionalIncluded) {
+        var totalLecs = 0
+        var doneLecs = 0
+        var remainingVideoMin = 0
+        var remainingWeightedMin = 0.0
+        for (subj in Seed.SUBJECTS) {
+            for (lec in subj.lectures) {
+                if (subj.id == "ar" && lec.optional && !state.arabicOptionalIncluded) continue
+                totalLecs++
+                if (state.curriculum[lec.id]?.done == true) {
+                    doneLecs++
+                } else {
+                    remainingVideoMin += lec.minutes
+                    remainingWeightedMin += lec.minutes * subj.multiplier
+                }
+            }
+        }
+        val pct = if (totalLecs == 0) 0 else ((doneLecs * 100.0) / totalLecs).roundToInt()
+        CurriculumMetrics(doneLecs, totalLecs, pct, remainingVideoMin, remainingWeightedMin.roundToInt())
+    }
+
+    AtmosphericBackdrop(accent = SixthPalette.Blue) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 22.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+            ScreenHeader(
+                kicker = "متبقٍ ${TimeFormat.formatDaysAr(daysToMidYear)} لنصف السنة",
+                title = "خارطة المنهج",
+                subtitle = "",
+                onOpenSettings = onOpenSettings,
+            )
+            SegmentedPillBar(
+                options = listOf(
+                    0 to "المحاضرات",
+                    1 to "بنك الأخطاء (${state.mistakes.size})",
+                ),
+                selected = activeTab,
+                onSelect = { activeTab = it },
+            )
+        }
+
+        if (activeTab == 0) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 6.dp, bottom = 96.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                // Unified Monochrome Progress Hero with Ring + Clean Divided Stat Row
+                item(key = "curriculum_hero") {
+                    HeroSpecularCard(accent = SixthPalette.Blue) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(18.dp),
+                        ) {
+                            ProgressRingBadge(percent = metrics.percent, accent = SixthPalette.Blue)
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text("الإنجاز الكلي للمنهج", style = SixthType.Micro)
+                                Text(
+                                    text = "${metrics.done} من ${metrics.total} محاضرة",
+                                    style = SixthType.SectionTitle,
+                                )
+                                Text(
+                                    text = "العلميات تُحسب ${TimeFormat.formatMultiplier(1.8)} مع الحل اليدوي",
+                                    style = SixthType.Micro,
+                                    color = SixthPalette.TextMuted,
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(16.dp))
+                        HorizontalDivider(thickness = 0.75.dp, color = SixthPalette.HairlineBorder)
+                        Spacer(Modifier.height(14.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text("ساعات الفيديو المتبقية", style = SixthType.Micro)
+                                Text(
+                                    text = TimeFormat.formatHoursDecimal(metrics.remainingVideoMin),
+                                    style = SixthType.SectionTitle,
+                                    color = SixthPalette.TextPrimary,
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(34.dp)
+                                    .background(SixthPalette.HairlineBorder),
+                            )
+                            Spacer(Modifier.width(16.dp))
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text("الوقت الفعلي ${TimeFormat.formatMultiplier(1.8)}", style = SixthType.Micro)
+                                Text(
+                                    text = TimeFormat.formatHoursDecimal(metrics.remainingWeightedMin),
+                                    style = SixthType.SectionTitle,
+                                    color = SixthPalette.Blue,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Compact Collapsible Month-2 Exams Strip
+                item(key = "month_exams") {
+                    val pendingExams = state.monthExams.count { !it.done }
+                    Level1Card(
+                        contentPadding = PaddingValues(16.dp),
+                        modifier = Modifier.animateContentSize(spring(dampingRatio = 0.8f, stiffness = 380f)),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .tactileClickable {
+                                    haptics.tick()
+                                    examsExpanded = !examsExpanded
+                                },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            SquircleIconBadge(icon = Icons.AutoMirrored.Rounded.EventNote, accent = SixthPalette.Amber, size = 34.dp, iconSize = 18.dp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("امتحانات الشهر الثاني", style = SixthType.CardTitle)
+                                Text(
+                                    text = if (pendingExams == 0) "أتممت جميع الامتحانات" else "متبقٍ $pendingExams امتحانات",
+                                    style = SixthType.Micro,
+                                )
+                            }
+                            Icon(
+                                imageVector = if (examsExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = null,
+                                tint = SixthPalette.TextSecondary,
+                            )
+                        }
+                        if (examsExpanded) {
+                            Spacer(Modifier.height(12.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                for (exam in state.monthExams) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(SixthPalette.RecessedSurface)
+                                            .tactileClickable {
+                                                haptics.tick()
+                                                actions.updateMonthExam(exam.copy(done = !exam.done))
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = if (exam.done) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                                            contentDescription = null,
+                                            tint = if (exam.done) SixthPalette.Emerald else SixthPalette.TextMuted,
+                                            modifier = Modifier.size(19.dp),
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "${exam.subject} · ${exam.dateLabel}",
+                                                style = SixthType.Body,
+                                                color = if (exam.done) SixthPalette.TextMuted else SixthPalette.TextPrimary,
+                                                textDecoration = if (exam.done) TextDecoration.LineThrough else TextDecoration.None,
+                                            )
+                                            if (exam.scope.isNotBlank()) {
+                                                Text(exam.scope, style = SixthType.Micro)
+                                            }
+                                        }
+                                        IconButton(onClick = { editingExam = exam }, modifier = Modifier.size(32.dp)) {
+                                            Icon(Icons.Rounded.Edit, contentDescription = "تعديل", tint = SixthPalette.TextSecondary, modifier = Modifier.size(16.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Clean Architectural Subject Cards (calm neutral surface + thin jewel progress bar)
+                items(Seed.SUBJECTS, key = { "subj_${it.id}" }) { subject ->
+                    val visibleLecs = subject.lectures.filter {
+                        subject.id != "ar" || !it.optional || state.arabicOptionalIncluded
+                    }
+                    val doneCount = visibleLecs.count { state.curriculum[it.id]?.done == true }
+                    val progressFrac = if (visibleLecs.isEmpty()) 0f else doneCount.toFloat() / visibleLecs.size.toFloat()
+                    val remVideo = visibleLecs.filter { state.curriculum[it.id]?.done != true }.sumOf { it.minutes }
+                    val remActual = (remVideo * subject.multiplier).roundToInt()
+                    val firstUndone = visibleLecs.firstOrNull { state.curriculum[it.id]?.done != true }
+                    val isExpanded = expandedSubjectId == subject.id
+                    val accent = Color(subject.colorHex)
+
+                    Level1Card(
+                        borderColor = if (isExpanded) SixthPalette.HairlineStrong else SixthPalette.HairlineBorder,
+                        modifier = Modifier.animateContentSize(spring(dampingRatio = 0.8f, stiffness = 380f)),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .tactileClickable {
+                                    haptics.tick()
+                                    expandedSubjectId = if (isExpanded) null else subject.id
+                                },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            SquircleIconBadge(icon = Icons.Rounded.AutoStories, accent = accent)
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(subject.name, style = SixthType.CardTitle)
+                                    Text(
+                                        text = "$doneCount / ${visibleLecs.size}",
+                                        style = SixthType.Micro,
+                                        color = if (doneCount == visibleLecs.size) SixthPalette.Emerald else SixthPalette.TextSecondary,
+                                    )
+                                }
+                                Text(subject.teacher, style = SixthType.Micro)
+                            }
+                            Icon(
+                                imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = null,
+                                tint = SixthPalette.TextMuted,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+
+                        Spacer(Modifier.height(12.dp))
+                        // Crisp 4.dp subject progress bar
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(CircleShape)
+                                .background(SixthPalette.SurfaceElevated),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(progressFrac.coerceIn(0f, 1f))
+                                    .height(4.dp)
+                                    .clip(CircleShape)
+                                    .background(if (doneCount == visibleLecs.size) SixthPalette.Emerald else accent),
+                            )
+                        }
+
+                        if (!isExpanded && firstUndone != null) {
+                            Spacer(Modifier.height(12.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(SixthPalette.RecessedSurface)
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                    Text("التالي في الخطة", style = SixthType.Micro, color = SixthPalette.TextMuted)
+                                    Text(
+                                        text = firstUndone.title,
+                                        style = SixthType.Meta,
+                                        color = SixthPalette.TextPrimary,
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(SixthPalette.Blue)
+                                        .tactileClickable {
+                                            haptics.confirm()
+                                            actions.assignLectureToTodayStudyBlock(firstUndone.id)
+                                            onJumpToToday()
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                                    Text("ادرسها اليوم", style = SixthType.Micro, color = Color.White)
+                                }
+                            }
+                        } else if (!isExpanded) {
+                            Spacer(Modifier.height(8.dp))
+                            Text("أتممت جميع محاضرات هذه المادة", style = SixthType.Micro, color = SixthPalette.Emerald)
+                        }
+
+                        if (isExpanded) {
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                text = if (remVideo == 0) "مكتملة بالكامل" else "المتبقي ${TimeFormat.formatDurationAr(remVideo)} · فعلي ${TimeFormat.formatMultiplier(subject.multiplier)} ${TimeFormat.formatDurationAr(remActual)}",
+                                style = SixthType.Micro,
+                                color = SixthPalette.TextSecondary,
+                            )
+
+                            if (subject.id == "ar") {
+                                Spacer(Modifier.height(10.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(SixthPalette.RecessedSurface)
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text("تضمين التوكيد والنداء", style = SixthType.Meta, color = SixthPalette.TextPrimary)
+                                    Switch(
+                                        checked = state.arabicOptionalIncluded,
+                                        onCheckedChange = {
+                                            haptics.tick()
+                                            actions.setArabicOptionalIncluded(it)
+                                        },
+                                        colors = SwitchDefaults.colors(checkedTrackColor = SixthPalette.Blue),
+                                    )
+                                }
+                            }
+
+                            if (!subject.playlistUrl.isNullOrBlank()) {
+                                Spacer(Modifier.height(10.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(SixthPalette.SurfaceElevated)
+                                        .tactileClickable {
+                                            runCatching {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(subject.playlistUrl)))
+                                            }.onFailure { actions.notify("تعذر فتح الرابط") }
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, tint = SixthPalette.Blue, modifier = Modifier.size(15.dp))
+                                    Text("فتح قائمة يوتيوب", style = SixthType.Micro, color = SixthPalette.Blue)
+                                }
+                            }
+
+                            Spacer(Modifier.height(10.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                for (lec in visibleLecs) {
+                                    val done = state.curriculum[lec.id]?.done == true
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(SixthPalette.RecessedSurface)
+                                            .tactileClickable {
+                                                haptics.tick()
+                                                pendingLectureConfirm = subject to lec
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = if (done) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                                            contentDescription = null,
+                                            tint = if (done) SixthPalette.Emerald else SixthPalette.TextMuted,
+                                            modifier = Modifier.size(19.dp),
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = lec.title,
+                                                style = SixthType.Body,
+                                                color = if (done) SixthPalette.TextMuted else SixthPalette.TextPrimary,
+                                                textDecoration = if (done) TextDecoration.LineThrough else TextDecoration.None,
+                                            )
+                                            Text(TimeFormat.formatDurationAr(lec.minutes), style = SixthType.Micro)
+                                        }
+                                        if (!done) {
+                                            IconButton(
+                                                onClick = {
+                                                    haptics.confirm()
+                                                    actions.assignLectureToTodayStudyBlock(lec.id)
+                                                    onJumpToToday()
+                                                },
+                                                modifier = Modifier.size(32.dp),
+                                            ) {
+                                                Icon(Icons.Rounded.PlayArrow, contentDescription = "ادرسها اليوم", tint = SixthPalette.Blue, modifier = Modifier.size(18.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            val filtered = remember(state.mistakes, mistakeSubjectFilter, onlyUnmastered) {
+                state.mistakes.filter { item ->
+                    (mistakeSubjectFilter == "all" || item.subjectId == mistakeSubjectFilter) &&
+                        (!onlyUnmastered || !item.mastered)
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 6.dp, bottom = 96.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                item(key = "mistake_controls") {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            FilterSubjectChip(
+                                label = "غير المتقن فقط",
+                                selected = onlyUnmastered,
+                                accent = SixthPalette.Amber,
+                                onClick = {
+                                    haptics.tick()
+                                    onlyUnmastered = !onlyUnmastered
+                                },
+                            )
+                            PrimaryButton(
+                                text = "خطأ جديد",
+                                icon = Icons.Rounded.Add,
+                                onClick = { showAddMistake = true },
+                            )
+                        }
+
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item(key = "filter_all") {
+                                FilterSubjectChip(
+                                    label = "الكل (${state.mistakes.size})",
+                                    selected = mistakeSubjectFilter == "all",
+                                    accent = SixthPalette.Blue,
+                                    onClick = { mistakeSubjectFilter = "all" },
+                                )
+                            }
+                            items(Seed.SUBJECTS, key = { "mf_${it.id}" }) { subj ->
+                                FilterSubjectChip(
+                                    label = subj.name,
+                                    selected = mistakeSubjectFilter == subj.id,
+                                    accent = Color(subj.colorHex),
+                                    onClick = { mistakeSubjectFilter = subj.id },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (filtered.isEmpty()) {
+                    item(key = "mistakes_empty") {
+                        Level1Card {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                SquircleIconBadge(icon = Icons.Rounded.Lightbulb, accent = SixthPalette.Amber)
+                                Text(
+                                    text = if (state.mistakes.isEmpty()) {
+                                        "بنك الأخطاء فارغ حالياً. أضف كل فخ وزاري أو خطأ تحله لتراجعه قبل نصف السنة."
+                                    } else {
+                                        "لا توجد أخطاء مطابقة للتصفية الحالية."
+                                    },
+                                    style = SixthType.Meta,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    items(filtered, key = { "mistake_${it.id}" }) { item ->
+                        MistakeFlashcard(
+                            item = item,
+                            onToggleMastered = {
+                                haptics.confirm()
+                                actions.toggleMistakeMastered(item.id)
+                            },
+                            onDelete = { deletingMistake = item },
+                        )
+                    }
+                }
+            }
+        }
+    }
+    }
+
+    if (pendingLectureConfirm != null) {
+        val (subj, lec) = pendingLectureConfirm!!
+        val currentlyDone = state.curriculum[lec.id]?.done == true
+        ConfirmActionDialog(
+            title = if (currentlyDone) "إلغاء إنجاز المحاضرة؟" else "تأكيد إنجاز المحاضرة",
+            message = if (currentlyDone) {
+                "هل تريد إرجاع «${lec.title}» إلى قائمة غير المنجز؟"
+            } else {
+                "هل تؤكد إتمام «${lec.title}» بتطبيق قاعدة: ${subj.confirmLabel}؟"
+            },
+            confirmLabel = if (currentlyDone) "إلغاء الإنجاز" else "نعم، ${subj.confirmLabel}",
+            onConfirm = {
+                haptics.confirm()
+                actions.toggleLectureDone(lec.id, !currentlyDone)
+                pendingLectureConfirm = null
+            },
+            onDismiss = { pendingLectureConfirm = null },
+            isDestructive = currentlyDone,
+        )
+    }
+
+    if (editingExam != null) {
+        val exam = editingExam!!
+        var dateLabel by remember(exam.id) { mutableStateOf(exam.dateLabel) }
+        var scopeText by remember(exam.id) { mutableStateOf(exam.scope) }
+        ModalBottomSheet(
+            onDismissRequest = { editingExam = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = SixthPalette.Level2Hero,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Text("تعديل امتحان ${exam.subject}", style = SixthType.SectionTitle)
+                SixthTextField(value = dateLabel, onValueChange = { dateLabel = it }, label = "وصف الموعد")
+                SixthTextField(value = scopeText, onValueChange = { scopeText = it }, label = "المادة المطلوبة", singleLine = false)
+                PrimaryButton(
+                    text = "حفظ التعديلات",
+                    onClick = {
+                        actions.updateMonthExam(exam.copy(dateLabel = dateLabel.trim(), scope = scopeText.trim()))
+                        editingExam = null
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
+
+    if (showAddMistake) {
+        var subjectId by remember { mutableStateOf(Seed.SUBJECTS.first().id) }
+        var chapter by remember { mutableStateOf("") }
+        var question by remember { mutableStateOf("") }
+        var solution by remember { mutableStateOf("") }
+        ModalBottomSheet(
+            onDismissRequest = { showAddMistake = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = SixthPalette.Level2Hero,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text("إضافة خطأ أو فخ وزاري", style = SixthType.SectionTitle)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(Seed.SUBJECTS, key = { "addm_${it.id}" }) { subj ->
+                        FilterSubjectChip(
+                            label = subj.name,
+                            selected = subjectId == subj.id,
+                            accent = Color(subj.colorHex),
+                            onClick = { subjectId = subj.id },
+                        )
+                    }
+                }
+                SixthTextField(value = chapter, onValueChange = { chapter = it }, label = "الفصل / الموضوع")
+                SixthTextField(value = question, onValueChange = { question = it }, label = "السؤال أو الفخ الوزاري", singleLine = false)
+                SixthTextField(value = solution, onValueChange = { solution = it }, label = "طريقة الحل الصحيحة", singleLine = false)
+                PrimaryButton(
+                    text = "حفظ في بنك الأخطاء",
+                    enabled = question.isNotBlank() && solution.isNotBlank(),
+                    onClick = {
+                        haptics.confirm()
+                        actions.addMistake(subjectId, chapter, question, solution)
+                        showAddMistake = false
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
+
+    if (deletingMistake != null) {
+        val m = deletingMistake!!
+        ConfirmActionDialog(
+            title = "حذف الخطأ؟",
+            message = "هل تريد حذف «${m.question.take(60)}» من بنك الأخطاء؟",
+            confirmLabel = "حذف",
+            onConfirm = {
+                haptics.confirm()
+                actions.deleteMistake(m.id)
+                deletingMistake = null
+            },
+            onDismiss = { deletingMistake = null },
+            isDestructive = true,
+        )
+    }
+}
+
+private data class CurriculumMetrics(
+    val done: Int,
+    val total: Int,
+    val percent: Int,
+    val remainingVideoMin: Int,
+    val remainingWeightedMin: Int,
+)
+
+@Composable
+private fun ProgressRingBadge(percent: Int, accent: Color) {
+    val sweep = (percent.coerceIn(0, 100) / 100f) * 360f
+    Box(modifier = Modifier.size(86.dp), contentAlignment = Alignment.Center) {
+        Canvas(modifier = Modifier.size(86.dp)) {
+            val stroke = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round)
+            drawArc(Color(0xFF202533), -90f, 360f, false, style = stroke)
+            if (sweep > 0f) {
+                drawArc(accent, -90f, sweep, false, style = stroke)
+            }
+        }
+        Text(
+            text = TimeFormat.formatPercent(percent),
+            style = SixthType.SectionTitle,
+            color = SixthPalette.TextPrimary,
+        )
+    }
+}
+
+@Composable
+private fun FilterSubjectChip(
+    label: String,
+    selected: Boolean,
+    accent: Color,
+    onClick: () -> Unit,
+) {
+    val bg by animateColorAsState(
+        targetValue = if (selected) accent.copy(alpha = 0.16f) else SixthPalette.Level1Card,
+        label = "chipBg",
+    )
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(bg)
+            .border(0.8.dp, if (selected) accent.copy(alpha = 0.45f) else SixthPalette.HairlineBorder, RoundedCornerShape(10.dp))
+            .tactileClickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Text(label, style = SixthType.Micro, color = if (selected) accent else SixthPalette.TextSecondary)
+    }
+}
+
+@Composable
+private fun MistakeFlashcard(
+    item: MistakeItem,
+    onToggleMastered: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val haptics = rememberHaptics()
+    val subject = remember(item.subjectId) { Seed.SUBJECTS.firstOrNull { it.id == item.subjectId } }
+    val accent = subject?.let { Color(it.colorHex) } ?: SixthPalette.Blue
+    var revealed by rememberSaveable(item.id) { mutableStateOf(false) }
+
+    Level1Card(
+        modifier = Modifier.animateContentSize(spring(dampingRatio = 0.8f, stiffness = 380f)),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                StatusCapsule(text = subject?.name ?: item.subjectId, accent = accent)
+                if (item.chapter.isNotBlank()) {
+                    Text(item.chapter, style = SixthType.Micro)
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                StatusCapsule(
+                    text = if (item.mastered) "متقن" else "مراجعة",
+                    accent = if (item.mastered) SixthPalette.Emerald else SixthPalette.Amber,
+                    modifier = Modifier.tactileClickable(onClick = onToggleMastered),
+                )
+                IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف", tint = SixthPalette.TextMuted, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Text(item.question, style = SixthType.CardTitle)
+        Spacer(Modifier.height(12.dp))
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(if (revealed) SixthPalette.Emerald.copy(alpha = 0.08f) else SixthPalette.RecessedSurface)
+                .tactileClickable {
+                    haptics.tick()
+                    revealed = !revealed
+                }
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = if (revealed) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                        contentDescription = null,
+                        tint = if (revealed) SixthPalette.Emerald else SixthPalette.Blue,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = if (revealed) "إخفاء طريقة الحل" else "اكشف طريقة الحل",
+                        style = SixthType.Body,
+                        color = if (revealed) SixthPalette.Emerald else SixthPalette.Blue,
+                    )
+                }
+                Icon(
+                    imageVector = if (revealed) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = SixthPalette.TextSecondary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            if (revealed) {
+                Text(item.solution, style = SixthType.Body, color = SixthPalette.TextPrimary)
+            }
+        }
+    }
+}
