@@ -13,12 +13,19 @@ android {
         applicationId = "com.sixthos.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 8
-        versionName = "3.3"
+        versionCode = 9
+        versionName = "3.4"
 
         vectorDrawables {
             useSupportLibrary = true
         }
+    }
+
+    // v3.3 forced user.home into the project. Keep the existing signing identity
+    // on that workstation without imposing its Windows cache paths on CI.
+    val legacyKey = rootProject.file(".sdk-cache/user-home/.android/debug.keystore")
+    if (legacyKey.isFile) {
+        signingConfigs.getByName("debug").storeFile = legacyKey
     }
 
     buildTypes {
@@ -54,6 +61,7 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)

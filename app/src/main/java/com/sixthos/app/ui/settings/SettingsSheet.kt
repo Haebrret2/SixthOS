@@ -244,7 +244,7 @@ fun SettingsSheet(
                     SquircleIconBadge(icon = Icons.Rounded.Info, accent = SixthPalette.Cyan)
                     Column {
                         Text("نظام القيادة الشخصي – السادس العلمي", style = SixthType.Body)
-                        Text("الإصدار 3.3 (صقل بصري شامل 120Hz + تزامن ومنبهات فائقة الاعتمادية)", style = SixthType.Micro)
+                        Text("الإصدار 3.4 · جدول مرن وسجل للدراسة", style = SixthType.Micro)
                     }
                 }
             }

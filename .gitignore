@@ -1,5 +1,6 @@
 # Portable SDK / Toolchain & Local Caches
 .sdk-cache/
+.portable-sdk/
 .gradle/
 .kotlin/
 build/
