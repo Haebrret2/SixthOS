@@ -26,7 +26,7 @@ class AndroidIntegrationTest {
         val primary = File(context.filesDir, "sixth_os_v1.json")
         val mirror = File(context.getExternalFilesDir(null), "sixth_os_auto_backup.json")
         val sample = AppState(lastActiveDate = NetworkClock.today().toString(),
-            examsInitializedV31 = true, focusXp = 810, curriculum = mapOf("math_1" to LectureProgress(positionMin = 65)))
+            examsInitializedV31 = true, midYearStarted = true, focusXp = 810, curriculum = mapOf("math_1" to LectureProgress(positionMin = 65)))
         primary.writeText("{truncated")
         mirror.writeText(Repository.encodeState(sample))
         Repository.init(context)

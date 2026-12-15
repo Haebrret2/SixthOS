@@ -5,6 +5,7 @@ import com.sixthos.app.data.DayTier
 import com.sixthos.app.data.LectureDef
 import com.sixthos.app.data.LectureProgress
 import com.sixthos.app.data.Seed
+import com.sixthos.app.data.SubjectDef
 import java.time.LocalDate
 import kotlin.math.roundToInt
 
@@ -34,14 +35,24 @@ object CurriculumPlan {
         return state.copy(curriculum = next)
     }
 
-    fun metrics(state: AppState): Metrics {
+    fun lectures(state: AppState, subject: SubjectDef, selection: Set<String>? = null): List<LectureDef> =
+        subject.lectures.filter {
+            (subject.id != "ar" || !it.optional || state.arabicOptionalIncluded) &&
+                (selection == null || it.id in selection)
+        }
+
+    fun setScope(state: AppState, ids: Set<String>): AppState {
+        val valid = ids.filterTo(mutableSetOf()) { Seed.findLecture(it) != null }
+        return if (valid == state.midYearLectureIds) state else state.copy(midYearLectureIds = valid)
+    }
+
+    fun metrics(state: AppState, selection: Set<String>? = null): Metrics {
         var total = 0
         var done = 0
         var video = 0
         var weighted = 0.0
         for (subject in Seed.SUBJECTS) {
-            for (lecture in subject.lectures) {
-                if (subject.id == "ar" && lecture.optional && !state.arabicOptionalIncluded) continue
+            for (lecture in lectures(state, subject, selection)) {
                 total++
                 if (state.curriculum[lecture.id]?.done == true) done++
                 val minutes = remaining(state, lecture)
@@ -64,6 +75,20 @@ object CurriculumPlan {
             }
         }
         return TimeFormat.daysBetween(firstDay, deadline).coerceAtLeast(0)
+    }
+
+    /** Tomorrow's cancellations reduce capacity only if tomorrow is among the usable days. */
+    fun capacityForPlan(state: AppState, today: LocalDate, days: Int, tier: DayTier): Int {
+        val full = capacityMinutes(days, tier)
+        if (days <= 0 || today.plusDays(1) >= Seed.MID_YEAR_EXAM_DATE || state.tomorrowPlan == null) return full
+        val calendarDays = TimeFormat.daysBetween(today.plusDays(1), Seed.MID_YEAR_EXAM_DATE)
+        if (days != calendarDays) return full
+        val date = today.plusDays(1)
+        val planned = StateEngine.templateTasks(DayPlanner.project(state, date), date).count {
+            it.category == com.sixthos.app.data.TaskCategory.STUDY
+        }
+        val missed = (StateEngine.targetStudyGoalForTier(tier) - planned).coerceAtLeast(0)
+        return (full - missed * StateEngine.studyMinutesForTier(tier)).coerceAtLeast(0)
     }
 
     fun capacityMinutes(days: Int, tier: DayTier): Int =

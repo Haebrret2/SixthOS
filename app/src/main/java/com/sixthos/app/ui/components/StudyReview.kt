@@ -161,6 +161,7 @@ internal fun StudyReviewContent(state: AppState, now: LocalDateTime, actions: Ap
         if (blocks.isEmpty()) {
             Text(when {
                 record == null -> "لا يوجد سجل لهذا التاريخ."
+                record.studyGoal == 0 -> "لا توجد كتل دراسية مخطّطة لهذا اليوم."
                 record.studyGoal == null -> "السجل القديم يشمل كل المحطات. احتفظنا به كما هو دون تقدير عدد كتل الدراسة."
                 else -> "تظهر الكتلة هنا بعد انتهاء وقتها. يمكنك اختيار يوم سابق من الأعلى."
             }, style = SixthType.Meta)

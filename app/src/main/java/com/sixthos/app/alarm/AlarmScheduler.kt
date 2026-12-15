@@ -26,6 +26,7 @@ import com.sixthos.app.data.TaskCategory
 import com.sixthos.app.data.TaskDef
 import com.sixthos.app.data.TaskStatus
 import com.sixthos.app.data.TemplateOverride
+import com.sixthos.app.domain.DayPlanner
 import com.sixthos.app.domain.StateEngine
 import com.sixthos.app.domain.TimeFormat
 import com.sixthos.app.time.NetworkClock
@@ -163,22 +164,15 @@ object AlarmScheduler {
         val firedSet = state.firedKeys.toHashSet()
         val result = mutableListOf<AlarmOccurrence>()
 
-        for (dayOffset in 0L..(if (todayOnly) 0L else 1L)) {
+        // Look past a completely free tomorrow so the next school morning can still wake the app.
+        for (dayOffset in 0L..(if (todayOnly) 0L else 7L)) {
+            if (dayOffset > 1 && result.any { it.triggerAtMs >= TimeFormat.toEpochMs(today.plusDays(1).atStartOfDay()) }) break
             val date = today.plusDays(dayOffset)
             val dateStr = date.toString()
             val isToday = dayOffset == 0L
-            val template = StateEngine.resolveTemplate(
-                date,
-                if (isToday) state.templateOverride else TemplateOverride.AUTO,
-            )
-            val tasks = if (isToday) {
-                StateEngine.scheduledTasks(state, date, TimeFormat.minOfDay(now))
-            } else {
-                StateEngine.todayTasks(
-                    AppState(monthExams = state.monthExams, examPeriodMode = state.examPeriodMode), date, 0,
-                )
-            }
-
+            val projected = if (isToday) state else DayPlanner.project(state, date)
+            val template = StateEngine.resolveTemplate(date, projected.templateOverride)
+            val tasks = StateEngine.scheduledTasks(projected, date, if (isToday) TimeFormat.minOfDay(now) else 0)
             for (task in tasks) {
                 if (isToday) {
                     val status = state.tasks[task.id]?.status ?: TaskStatus.PENDING
@@ -230,7 +224,7 @@ object AlarmScheduler {
             val napSetting = state.blockAlarmOverrides[napId] ?: defaultNapSetting()
             val napTaskStatus = if (isToday) state.tasks[afterNapTaskId]?.status else null
             val effNapMin = if (template == TemplateOverride.WEEKEND) NAP_WEEKEND_MIN else NAP_WORKDAY_MIN
-            val napStillRelevant = !isToday || (
+            val napStillRelevant = projected.todayPlan?.silenceNap != true && (
                 tasks.any { it.id == afterNapTaskId && StateEngine.effectiveTimes(it, tasks, state.alarmShift).first > effNapMin } &&
                     napTaskStatus != TaskStatus.DONE &&
                     napTaskStatus != TaskStatus.ACTIVE &&

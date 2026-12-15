@@ -48,14 +48,14 @@ internal fun PlanCapacity(state: AppState, today: LocalDate, remainingMin: Int) 
         return
     }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("الأيام الكاملة المتاحة من الغد قبل نصف السنة · $days. نستبعد المراجعات الشهرية، ونفترض تخصيص كل الكتل للمنهج.",
+        Text("الأيام الكاملة المتاحة من الغد قبل نصف السنة · $days. نستبعد المراجعات الشهرية والكتل الملغاة غداً، ونفترض تخصيص الباقي للدراسة.",
             style = SixthType.Meta)
         for ((tier, name, color) in listOf(
             Triple(DayTier.TIER_A, "الذهبي", SixthPalette.Blue),
             Triple(DayTier.TIER_B, "الواقعي", SixthPalette.Cyan),
             Triple(DayTier.TIER_C, "النجاة", SixthPalette.Emerald),
         )) {
-            val minutes = CurriculumPlan.capacityMinutes(days, tier)
+            val minutes = CurriculumPlan.capacityForPlan(state, today, days, tier)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(name, style = SixthType.Meta, color = color)
@@ -66,9 +66,9 @@ internal fun PlanCapacity(state: AppState, today: LocalDate, remainingMin: Int) 
             }
         }
         Text(when {
-            remainingMin > CurriculumPlan.capacityMinutes(days, DayTier.TIER_A) ->
+            remainingMin > CurriculumPlan.capacityForPlan(state, today, days, DayTier.TIER_A) ->
                 "المتبقّي أكبر من وقت الكتل المتاحة. حدّد المطلوب للامتحان أولاً، وحافظ على نومك."
-            remainingMin > CurriculumPlan.capacityMinutes(days, DayTier.TIER_B) ->
+            remainingMin > CurriculumPlan.capacityForPlan(state, today, days, DayTier.TIER_B) ->
                 "قد تحتاج أياماً بالطور الذهبي. اخترها حين تكون طاقتك عالية."
             else -> "الوقت المتاح في الطور الواقعي يكفي وفق التقدير الحالي."
         }, style = SixthType.Meta, color = SixthPalette.TextPrimary)
