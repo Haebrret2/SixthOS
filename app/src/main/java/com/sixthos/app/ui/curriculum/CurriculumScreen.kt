@@ -131,9 +131,21 @@ fun CurriculumScreen(
     var practiceCards by remember(today) { mutableStateOf<List<MistakeItem>?>(null) }
     var deletingMistake by remember { mutableStateOf<MistakeItem?>(null) }
 
-    val metrics = remember(state.curriculum, state.arabicOptionalIncluded) {
-        CurriculumPlan.metrics(state)
+    var editingScope by rememberSaveable { mutableStateOf(false) }
+    var viewAll by rememberSaveable { mutableStateOf(false) }
+    val selection = state.midYearLectureIds.takeIf { it.isNotEmpty() && !viewAll }
+    val metrics = remember(state.curriculum, state.arabicOptionalIncluded, selection) {
+        CurriculumPlan.metrics(state, selection)
     }
+    val visibleSubjects = remember(state.arabicOptionalIncluded, selection) {
+        Seed.SUBJECTS.filter { CurriculumPlan.lectures(state, it, selection).isNotEmpty() }
+    }
+    if (editingScope) MidYearScopeSheet(state, onSave = { ids ->
+        actions.setMidYearScope(ids)
+        viewAll = false
+        editingScope = false
+        expandedSubjectId = null
+    }, close = { editingScope = false })
 
     AtmosphericBackdrop(accent = SixthPalette.Blue) {
         Column(
@@ -144,7 +156,11 @@ fun CurriculumScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
             ScreenHeader(
-                kicker = "متبقٍ ${TimeFormat.formatDaysAr(daysToMidYear)} لنصف السنة",
+                kicker = when {
+                    today > Seed.MID_YEAR_EXAM_DATE -> "خطّتك الدراسية"
+                    today == Seed.MID_YEAR_EXAM_DATE -> "اليوم يبدأ نصف السنة"
+                    else -> "متبقٍ ${TimeFormat.formatDaysAr(daysToMidYear)} لنصف السنة"
+                },
                 title = "خارطة المنهج",
                 subtitle = "",
                 onOpenSettings = onOpenSettings,
@@ -167,7 +183,12 @@ fun CurriculumScreen(
             ) {
                 // Unified Monochrome Progress Hero with Ring + Clean Divided Stat Row
                 item(key = "curriculum_hero") {
-                    HeroSpecularCard(accent = SixthPalette.Blue) {
+                    HeroSpecularCard(accent = SixthPalette.Blue, contentPadding = PaddingValues(16.dp)) {
+                        if (state.midYearLectureIds.isNotEmpty()) {
+                            SegmentedPillBar(listOf(false to "المطلوب", true to "كل المنهج"), viewAll,
+                                onSelect = { viewAll = it; expandedSubjectId = null })
+                            Spacer(Modifier.height(12.dp))
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -178,16 +199,17 @@ fun CurriculumScreen(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                Text("الإنجاز الكلي للمنهج", style = SixthType.Micro)
+                                Text(if (selection != null) "مطلوب نصف السنة" else "المنهج الكامل", style = SixthType.Micro)
                                 Text(
                                     text = "${metrics.done} من ${metrics.total} محاضرة",
                                     style = SixthType.SectionTitle,
                                 )
-                                Text(
-                                    text = "العلميات تُحسب ${TimeFormat.formatMultiplier(1.8)} مع الحل اليدوي",
-                                    style = SixthType.Micro,
-                                    color = SixthPalette.TextMuted,
-                                )
+                                TextButton(onClick = { editingScope = true }, contentPadding = PaddingValues(0.dp)) {
+                                    Icon(Icons.Rounded.Edit, null, tint = SixthPalette.Cyan, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (state.midYearLectureIds.isEmpty()) "حدّد المطلوب" else "تعديل المطلوب",
+                                        style = SixthType.Meta, color = SixthPalette.Cyan)
+                                }
                             }
                         }
 
@@ -229,114 +251,120 @@ fun CurriculumScreen(
                                 )
                             }
                         }
+                        Spacer(Modifier.height(6.dp))
+                        Text("يشمل التقدير وقت الحلّ باليد للمواد العلمية.", style = SixthType.Micro)
+                        if (metrics.total == 0) Text("لا توجد محاضرات ظاهرة في اختيارك. عدّل المطلوب أو افتح كل المنهج.", style = SixthType.Meta)
                         PlanCapacity(state, today, metrics.remainingWeightedMin)
                     }
                 }
 
-                // Keep previous exams accessible without pushing the subjects below the fold.
-                item(key = "month_exams") {
-                    val (upcoming, past) = state.monthExams.partition { !it.done && (it.date == null || it.date >= today.toString()) }
-                    val nextExam = StateEngine.nextUpcomingExam(state, today)
-                    Level1Card(
-                        contentPadding = PaddingValues(16.dp),
-                        modifier = Modifier.animateContentSize(spring(dampingRatio = 0.8f, stiffness = 380f)),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .tactileClickable {
-                                    haptics.tick()
-                                    examsExpanded = !examsExpanded
-                                },
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                fun androidx.compose.foundation.lazy.LazyListScope.monthlyExams() {
+                    item(key = "month_exams") {
+                        val (upcoming, past) = state.monthExams.partition { !it.done && (it.date == null || it.date >= today.toString()) }
+                        val nextExam = StateEngine.nextUpcomingExam(state, today)
+                        Level1Card(
+                            contentPadding = PaddingValues(16.dp),
+                            modifier = Modifier.animateContentSize(spring(dampingRatio = 0.8f, stiffness = 380f)),
                         ) {
-                            SquircleIconBadge(icon = Icons.AutoMirrored.Rounded.EventNote, accent = SixthPalette.Amber, size = 34.dp, iconSize = 18.dp)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("امتحاناتي", style = SixthType.CardTitle)
-                                Text(
-                                    text = if (nextExam == null) "أضف موعداً للمراجعة" else "القادم · ${nextExam.subject} · ${nextExam.dateLabel}",
-                                    style = SixthType.Micro,
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .tactileClickable {
+                                        haptics.tick()
+                                        examsExpanded = !examsExpanded
+                                    },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                SquircleIconBadge(icon = Icons.AutoMirrored.Rounded.EventNote, accent = SixthPalette.Amber, size = 34.dp, iconSize = 18.dp)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(if (state.examPeriodMode) "امتحاناتي" else "الامتحانات الشهرية", style = SixthType.CardTitle)
+                                    Text(
+                                        text = if (!state.examPeriodMode) "الأرشيف والمواعيد · المراجعة متوقّفة" else if (nextExam == null) "أضف موعداً للمراجعة" else "القادم · ${nextExam.subject} · ${nextExam.dateLabel}",
+                                        style = SixthType.Micro,
+                                    )
+                                }
+                                Icon(
+                                    imageVector = if (examsExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                    contentDescription = null,
+                                    tint = SixthPalette.TextSecondary,
                                 )
                             }
-                            Icon(
-                                imageVector = if (examsExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                contentDescription = null,
-                                tint = SixthPalette.TextSecondary,
-                            )
-                        }
-                        if (examsExpanded) {
-                            Spacer(Modifier.height(12.dp))
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                SecondaryButton(
-                                    text = "إضافة امتحان", icon = Icons.Rounded.Add,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    onClick = {
-                                        editingExam = MonthExam(
-                                            id = UUID.randomUUID().toString(), date = today.toString(),
-                                            dateLabel = TimeFormat.formatArabicDate(today), subject = "",
-                                        )
-                                    },
-                                )
-                                if (past.isNotEmpty()) {
-                                    TextButton(onClick = { showPastExams = !showPastExams }) {
-                                        Text(if (showPastExams) "إخفاء السابقة" else "الامتحانات السابقة (${past.size})",
-                                            style = SixthType.Meta, color = SixthPalette.Cyan)
-                                    }
-                                }
-                                val exams = upcoming.sortedBy { it.date ?: "9999-12-31" } +
-                                    if (showPastExams) past.sortedByDescending { it.date } else emptyList()
-                                for (exam in exams) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(SixthPalette.RecessedSurface)
-                                            .tactileClickable {
-                                                haptics.tick()
-                                                actions.updateMonthExam(exam.copy(done = !exam.done))
-                                            }
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = if (exam.done) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                                            contentDescription = null,
-                                            tint = if (exam.done) SixthPalette.Emerald else SixthPalette.TextMuted,
-                                            modifier = Modifier.size(19.dp),
-                                        )
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "${exam.subject} · ${exam.dateLabel}",
-                                                style = SixthType.Body,
-                                                color = if (exam.done) SixthPalette.TextMuted else SixthPalette.TextPrimary,
-                                                textDecoration = if (exam.done) TextDecoration.LineThrough else TextDecoration.None,
+                            if (examsExpanded) {
+                                Spacer(Modifier.height(12.dp))
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    SecondaryButton(
+                                        text = "إضافة امتحان", icon = Icons.Rounded.Add,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        onClick = {
+                                            editingExam = MonthExam(
+                                                id = UUID.randomUUID().toString(), date = today.toString(),
+                                                dateLabel = TimeFormat.formatArabicDate(today), subject = "",
                                             )
-                                            if (exam.scope.isNotBlank()) {
-                                                Text(exam.scope, style = SixthType.Micro)
-                                            }
+                                        },
+                                    )
+                                    if (past.isNotEmpty()) {
+                                        TextButton(onClick = { showPastExams = !showPastExams }) {
+                                            Text(if (showPastExams) "إخفاء السابقة" else "الامتحانات السابقة (${past.size})",
+                                                style = SixthType.Meta, color = SixthPalette.Cyan)
                                         }
-                                        IconButton(onClick = { editingExam = exam }, modifier = Modifier.size(32.dp)) {
-                                            Icon(Icons.Rounded.Edit, contentDescription = "تعديل", tint = SixthPalette.TextSecondary, modifier = Modifier.size(16.dp))
+                                    }
+                                    val exams = upcoming.sortedBy { it.date ?: "9999-12-31" } +
+                                        if (showPastExams) past.sortedByDescending { it.date } else emptyList()
+                                    for (exam in exams) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(SixthPalette.RecessedSurface)
+                                                .tactileClickable {
+                                                    haptics.tick()
+                                                    actions.updateMonthExam(exam.copy(done = !exam.done))
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = if (exam.done) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                                                contentDescription = null,
+                                                tint = if (exam.done) SixthPalette.Emerald else SixthPalette.TextMuted,
+                                                modifier = Modifier.size(19.dp),
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "${exam.subject} · ${exam.dateLabel}",
+                                                    style = SixthType.Body,
+                                                    color = if (exam.done) SixthPalette.TextMuted else SixthPalette.TextPrimary,
+                                                    textDecoration = if (exam.done) TextDecoration.LineThrough else TextDecoration.None,
+                                                )
+                                                if (exam.scope.isNotBlank()) {
+                                                    Text(exam.scope, style = SixthType.Micro)
+                                                }
+                                            }
+                                            IconButton(onClick = { editingExam = exam }, modifier = Modifier.size(32.dp)) {
+                                                Icon(Icons.Rounded.Edit, contentDescription = "تعديل", tint = SixthPalette.TextSecondary, modifier = Modifier.size(16.dp))
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
                     }
+
                 }
+                if (state.examPeriodMode) monthlyExams()
 
                 // Clean Architectural Subject Cards (calm neutral surface + thin jewel progress bar)
-                items(Seed.SUBJECTS, key = { "subj_${it.id}" }) { subject ->
-                    val visibleLecs = subject.lectures.filter {
-                        subject.id != "ar" || !it.optional || state.arabicOptionalIncluded
-                    }
+                items(visibleSubjects, key = { "subj_${it.id}" }) { subject ->
+                    val visibleLecs = CurriculumPlan.lectures(state, subject, selection)
                     val doneCount = visibleLecs.count { state.curriculum[it.id]?.done == true }
                     val progressFrac = if (visibleLecs.isEmpty()) 0f else doneCount.toFloat() / visibleLecs.size.toFloat()
                     val remVideo = visibleLecs.sumOf { CurriculumPlan.remaining(state, it) }
                     val remActual = (remVideo * subject.multiplier).roundToInt()
-                    val firstUndone = visibleLecs.firstOrNull { state.curriculum[it.id]?.done != true }
+                    val firstUndone = visibleLecs.firstOrNull {
+                        state.curriculum[it.id]?.done != true && CurriculumPlan.bookmark(state, it) > 0
+                    } ?: visibleLecs.firstOrNull { state.curriculum[it.id]?.done != true }
                     val isExpanded = expandedSubjectId == subject.id
                     val accent = Color(subject.colorHex)
 
@@ -535,6 +563,7 @@ fun CurriculumScreen(
                         }
                     }
                 }
+                if (!state.examPeriodMode) monthlyExams()
             }
         } else {
             val filtered = remember(state.mistakes, mistakeSubjectFilter, onlyUnmastered) {

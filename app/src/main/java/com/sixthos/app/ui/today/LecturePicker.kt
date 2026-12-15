@@ -35,7 +35,7 @@ internal fun LecturePickerContent(
     onChoose: (String?) -> Unit, onClose: () -> Unit,
 ) {
     val current = state.tasks[timer.taskId]?.linkedLectureId
-    val choices = remember(state.curriculum, state.arabicOptionalIncluded) { LectureGuide.available(state) }
+    val choices = remember(state.curriculum, state.arabicOptionalIncluded, state.midYearLectureIds) { LectureGuide.available(state) }
     val preferred = remember(choices, state.todayPlan, current, date, timer.taskId) {
         LectureGuide.suggestion(state, date, timer.taskId, choices)
     }
@@ -95,6 +95,7 @@ internal fun LecturePickerContent(
                             Text(when {
                                 linked -> "مرتبطة الآن"
                                 mark > 0 -> "من الدقيقة $mark"
+                                lecture.id in state.midYearLectureIds -> "مطلوب نصف السنة"
                                 choice == preferred -> "مادة اليوم"
                                 else -> TimeFormat.formatDurationAr(lecture.minutes)
                             }, style = SixthType.Micro, color = accent)

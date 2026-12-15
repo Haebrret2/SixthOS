@@ -10,11 +10,8 @@ object LectureGuide {
     data class Choice(val subject: SubjectDef, val lecture: LectureDef)
 
     fun available(state: AppState): List<Choice> = Seed.SUBJECTS.flatMap { subject ->
-        subject.lectures.filter { lecture ->
-            state.curriculum[lecture.id]?.done != true &&
-                (subject.id != "ar" || !lecture.optional || state.arabicOptionalIncluded)
-        }.map { Choice(subject, it) }
-    }
+        CurriculumPlan.lectures(state, subject).filter { state.curriculum[it.id]?.done != true }.map { Choice(subject, it) }
+    }.sortedByDescending { it.lecture.id in state.midYearLectureIds }
 
     private fun normalized(text: String): String = buildString {
         for (c in text.lowercase()) when (c) {
@@ -40,9 +37,10 @@ object LectureGuide {
         val linkedId = state.tasks[taskId]?.linkedLectureId
         choices.firstOrNull { it.lecture.id == linkedId }?.let { return it }
         val planned = state.todayPlan?.takeIf { it.date == date.toString() }?.subjects?.get(taskId)
-        val candidates = if (planned == null) choices else choices.filter { it.subject.id == planned }
+        val matching = if (planned == null) choices else choices.filter { it.subject.id == planned }
+        val candidates = matching.filter { it.lecture.id in state.midYearLectureIds }.ifEmpty { matching }
         return candidates.firstOrNull { CurriculumPlan.bookmark(state, it.lecture) > 0 }
-            ?: candidates.firstOrNull().takeIf { planned != null }
+            ?: candidates.firstOrNull()?.takeIf { planned != null || it.lecture.id in state.midYearLectureIds }
     }
 
     /** Use remaining time and the syllabus multiplier to size one study segment. */

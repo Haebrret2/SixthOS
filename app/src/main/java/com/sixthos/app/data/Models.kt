@@ -438,4 +438,6 @@ data class AppState(
     val todayPlan: DayPlan? = null,
     val tomorrowPlan: DayPlan? = null,
     val midYearStarted: Boolean = false,
+    // Empty keeps the complete syllabus. Choosing a subset never changes progress.
+    val midYearLectureIds: Set<String> = emptySet(),
 )

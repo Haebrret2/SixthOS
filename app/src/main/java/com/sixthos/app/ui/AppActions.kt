@@ -287,6 +287,11 @@ class AppActions(
         Repository.update { s -> StateEngine.toggleLectureDone(s, lectureId, done) }
     }
 
+    fun setMidYearScope(ids: Set<String>) {
+        Repository.update { CurriculumPlan.setScope(it, ids) }
+        onShowMessage(if (ids.isEmpty()) "اعتمدنا كل المنهج" else "حُفظ المطلوب لنصف السنة")
+    }
+
     fun setArabicOptionalIncluded(included: Boolean) {
         Repository.update { it.copy(arabicOptionalIncluded = included) }
     }
