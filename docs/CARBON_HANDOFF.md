@@ -4,23 +4,23 @@ Base `Haebrret2/SixthOS` at `8e18d49` (v3.3). Work branch `codex/sixthos-3.4`. P
 
 ## Acquire the changes
 
-Check for the remote branch first. If it is missing, use the enclosed bundle from the extracted handoff directory. This reads a local Git archive into the existing SixthOS repository and opens a new worktree, leaving your current checkout intact. Substitute the actual path to the bundle.
+The commits are on GitHub. From the existing repository, use a separate worktree so any current Antigravity or Carbon changes remain intact.
 
 ```sh
-git bundle verify "/path/to/SixthOS-v3.4.bundle"
-git fetch "/path/to/SixthOS-v3.4.bundle" refs/heads/codex/sixthos-3.4
+git fetch origin refs/heads/codex/sixthos-3.4
 git worktree add -b carbon/review-sixthos-3.4 ../SixthOS-review FETCH_HEAD
 cd ../SixthOS-review
 git log --oneline 8e18d49..HEAD
 git diff --check 8e18d49 HEAD
 ```
 
-If the Codex branch does not yet exist on GitHub, publish the reviewed commits to it from the review worktree with a normal push. Check the remote head. Keep main and all other work intact. Avoid force pushes.
+## Verification from this pass
 
-```sh
-git push origin HEAD:refs/heads/codex/sixthos-3.4
-git ls-remote --heads origin codex/sixthos-3.4
-```
+- 46 tests passed, including three Android 15 host integration tests. The suite compares cold opens with minute-by-minute synchronization, exercises both templates and all tiers, and simulates 60 days of mixed actions.
+- A corrupt internal JSON recovered from the mirror. After a burst of 30 writes followed by an import, both files held the imported state. Notification tests checked paper confirmation, stale timer identity and suppressed notifications.
+- Debug APK built and its signature verified locally. Package `com.sixthos.app`, versionCode 9. The build uses a cloud debug identity. It is unsuitable for updating the actual phone until signer digests match.
+- Android Lint completed with zero errors. The remaining warnings include dependency versions, target SDK 34 and the XOS battery exemption. Physical-device validation and the final signed release belong to the next pass.
+- [Visual samples](../README.md) are Compose renders with demo data at 360dp and system font scale 1.30. The daily screenshot includes navigation. The others show the content area.
 
 ## Changes in order
 
