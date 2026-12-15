@@ -7,6 +7,7 @@ import com.sixthos.app.data.AlarmSetting
 import com.sixthos.app.data.AppState
 import com.sixthos.app.data.CustomAlarm
 import com.sixthos.app.data.DayTier
+import com.sixthos.app.data.MistakeItem
 import com.sixthos.app.data.MonthExam
 import com.sixthos.app.data.Repository
 import com.sixthos.app.data.Ringtone
@@ -19,6 +20,7 @@ import com.sixthos.app.domain.CompleteOutcome
 import com.sixthos.app.domain.CompleteResult
 import com.sixthos.app.domain.SkipOutcome
 import com.sixthos.app.domain.CurriculumPlan
+import com.sixthos.app.domain.MistakeReview
 import com.sixthos.app.domain.StateEngine
 import com.sixthos.app.domain.StudyHistory
 import com.sixthos.app.domain.DayReplanner
@@ -268,11 +270,20 @@ class AppActions(
         }
     }
 
+    fun recordMistakeReview(card: MistakeItem, day: LocalDate, recalled: Boolean): Boolean {
+        var accepted = false
+        Repository.update { state ->
+            MistakeReview.record(state, card, day, recalled).also { accepted = it !== state }
+        }
+        if (!accepted) onShowMessage("تغيّر السؤال أو موعده. افتح جولة جديدة.")
+        return accepted
+    }
+
     fun toggleMistakeMastered(mistakeId: String) {
         Repository.update { s ->
             s.copy(
                 mistakes = s.mistakes.map {
-                    if (it.id == mistakeId) it.copy(mastered = !it.mastered) else it
+                    if (it.id == mistakeId) MistakeReview.toggleMastery(it) else it
                 },
             )
         }

@@ -72,6 +72,7 @@ import com.sixthos.app.data.MistakeItem
 import com.sixthos.app.data.MonthExam
 import com.sixthos.app.data.Seed
 import com.sixthos.app.data.SubjectDef
+import com.sixthos.app.domain.MistakeReview
 import com.sixthos.app.domain.TimeFormat
 import com.sixthos.app.ui.AppActions
 import com.sixthos.app.ui.components.AtmosphericBackdrop
@@ -126,7 +127,8 @@ fun CurriculumScreen(
 
     var mistakeSubjectFilter by rememberSaveable { mutableStateOf("all") }
     var onlyUnmastered by rememberSaveable { mutableStateOf(false) }
-    var showAddMistake by remember { mutableStateOf(false) }
+    var showAddMistake by rememberSaveable { mutableStateOf(false) }
+    var practiceCards by remember(today) { mutableStateOf<List<MistakeItem>?>(null) }
     var deletingMistake by remember { mutableStateOf<MistakeItem?>(null) }
 
     val metrics = remember(state.curriculum, state.arabicOptionalIncluded) {
@@ -591,6 +593,11 @@ fun CurriculumScreen(
                     }
                 }
 
+                if (filtered.any { !it.mastered }) {
+                    item(key = "mistake_practice") {
+                        PracticeEntry(filtered, today) { practiceCards = it }
+                    }
+                }
                 if (filtered.isEmpty()) {
                     item(key = "mistakes_empty") {
                         Level1Card {
@@ -687,11 +694,21 @@ fun CurriculumScreen(
         }
     }
 
+    practiceCards?.let { cards ->
+        MistakePracticeSheet(
+            cards,
+            onRecord = { card, recalled -> actions.recordMistakeReview(card, today, recalled) },
+            onDismiss = { practiceCards = null },
+        )
+    }
+
     if (showAddMistake) {
-        var subjectId by remember { mutableStateOf(Seed.SUBJECTS.first().id) }
-        var chapter by remember { mutableStateOf("") }
-        var question by remember { mutableStateOf("") }
-        var solution by remember { mutableStateOf("") }
+        var subjectId by rememberSaveable {
+            mutableStateOf(Seed.SUBJECTS.firstOrNull { it.id == mistakeSubjectFilter }?.id ?: Seed.SUBJECTS.first().id)
+        }
+        var chapter by rememberSaveable { mutableStateOf("") }
+        var question by rememberSaveable { mutableStateOf("") }
+        var solution by rememberSaveable { mutableStateOf("") }
         ModalBottomSheet(
             onDismissRequest = { showAddMistake = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -700,6 +717,8 @@ fun CurriculumScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -827,14 +846,8 @@ private fun MistakeFlashcard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+            Column(Modifier.weight(1f)) {
                 StatusCapsule(text = subject?.name ?: item.subjectId, accent = accent)
-                if (item.chapter.isNotBlank()) {
-                    Text(item.chapter, style = SixthType.Micro)
-                }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 StatusCapsule(
@@ -848,6 +861,14 @@ private fun MistakeFlashcard(
             }
         }
 
+        if (item.chapter.isNotBlank()) {
+            Spacer(Modifier.height(8.dp))
+            Text(item.chapter, style = SixthType.Meta)
+        }
+        if (!item.mastered) MistakeReview.nextDate(item)?.let {
+            Spacer(Modifier.height(6.dp))
+            Text("موعد المراجعة · ${TimeFormat.formatArabicDate(it)}", style = SixthType.Micro)
+        }
         Spacer(Modifier.height(12.dp))
         Text(item.question, style = SixthType.CardTitle)
         Spacer(Modifier.height(12.dp))

@@ -239,6 +239,9 @@ data class MistakeItem(
     val solution: String,
     val mastered: Boolean = false,
     val createdDate: String,
+    val lastReviewDate: String? = null,
+    val nextReviewDate: String? = null,
+    val reviewStep: Int = 0,
 )
 
 @Immutable
