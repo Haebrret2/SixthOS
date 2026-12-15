@@ -8,6 +8,7 @@ import com.sixthos.app.data.AlarmSetting
 import com.sixthos.app.data.AppState
 import com.sixthos.app.data.CustomAlarm
 import com.sixthos.app.data.DayTier
+import com.sixthos.app.data.DayPlan
 import com.sixthos.app.data.MistakeItem
 import com.sixthos.app.data.MonthExam
 import com.sixthos.app.data.Repository
@@ -25,6 +26,7 @@ import com.sixthos.app.domain.MistakeReview
 import com.sixthos.app.domain.StateEngine
 import com.sixthos.app.domain.StudyHistory
 import com.sixthos.app.domain.DayReplanner
+import com.sixthos.app.domain.DayPlanner
 import com.sixthos.app.domain.TimeFormat
 import java.time.LocalDate
 import com.sixthos.app.time.NetworkClock
@@ -193,6 +195,23 @@ class AppActions(
         }
         if (target == null) onShowMessage("لا توجد كتلة متاحة للربط. تبقى مراجعات الامتحان مستقلة عن المنهج.")
         return target
+    }
+
+    fun saveTomorrow(draft: DayPlan): Boolean {
+        var accepted = false
+        Repository.update { state ->
+            val today = NetworkClock.today()
+            if (state.lastActiveDate != today.toString() || DayPlanner.problem(draft, today.plusDays(1)) != null) state
+            else {
+                accepted = true
+                DayPlanner.saveTomorrow(state, today, draft)
+            }
+        }
+        if (accepted) {
+            AlarmScheduler.rescheduleAlarms(appCtx)
+            onShowMessage("حُفظ جدول الغد. يبقى جدول اليوم كما هو.")
+        } else onShowMessage("تغيّر التاريخ أو الموعد. راجع جدول الغد.")
+        return accepted
     }
 
     fun setTemplateOverride(override: TemplateOverride) {

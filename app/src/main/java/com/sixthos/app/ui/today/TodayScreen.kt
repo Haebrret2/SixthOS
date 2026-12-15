@@ -53,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -170,6 +171,7 @@ fun TodayScreen(
     }
 
     var showReview by remember { mutableStateOf(false) }
+    var showTomorrow by rememberSaveable { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
     var pendingSwitch by remember(stageKey) { mutableStateOf<TaskDef?>(null) }
     var showTierSheet by remember { mutableStateOf(false) }
@@ -330,7 +332,7 @@ fun TodayScreen(
                                             haptics.tick()
                                             showLecturePickerForTaskId = task.id
                                         }
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
@@ -374,7 +376,7 @@ fun TodayScreen(
                                     accent = accent,
                                     onPomodoroPhaseTick = { actions.syncPomodoroAdvance() },
                                     onBlockExpired = { actions.syncWithClock() },
-                                    dialSize = 202.dp,
+                                    dialSize = 188.dp,
                                 )
                             }
 
@@ -613,7 +615,11 @@ fun TodayScreen(
                                     iconSize = 28.dp,
                                     cornerRadius = 18.dp,
                                 )
-                                Text(when { tasks.isEmpty() -> "يوم راحة" ; goalMet -> "حقّقت هدف الدراسة" ; else -> "انتهت مواعيد اليوم" }, style = SixthType.ScreenTitle, textAlign = TextAlign.Center)
+                                Text(when {
+                                    tasks.isEmpty() -> "يوم راحة"
+                                    goalMet -> "حقّقت هدف الدراسة"
+                                    else -> "انتهت مواعيد اليوم"
+                                }, style = SixthType.ScreenTitle, textAlign = TextAlign.Center)
                                 Text(
                                     text = when {
                                         tierGoal == 0 -> "لا توجد كتل دراسية اليوم. خذ وقتك للراحة."
@@ -650,7 +656,11 @@ fun TodayScreen(
                         Text("درست بعيداً عن الهاتف؟ سجّلها هنا", style = SixthType.Meta, color = SixthPalette.Cyan)
                     }
                 }
-                DayTools(review = { showReview = true }, schedule = { showQueueSheet = true })
+                DayTools(
+                    review = { showReview = true }, schedule = { showQueueSheet = true },
+                    tomorrow = { showTomorrow = true },
+                    planned = state.tomorrowPlan?.date == today.plusDays(1).toString(),
+                )
                 if (upcomingExam != null && (stage !is StageState.RunningTask || stage.task.category != TaskCategory.STUDY)) {
                     Text("المراجعة القادمة · ${upcomingExam.subject} · ${upcomingExam.dateLabel}",
                         style = SixthType.Meta, color = SixthPalette.Cyan, textAlign = TextAlign.Center,
@@ -743,6 +753,10 @@ fun TodayScreen(
                 }
             }
         }
+    }
+
+    if (showTomorrow) {
+        TomorrowPlannerSheet(state, today, actions::saveTomorrow) { showTomorrow = false }
     }
 
     if (showQueueSheet) {
