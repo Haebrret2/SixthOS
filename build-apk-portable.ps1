@@ -67,8 +67,11 @@ if ($LASTEXITCODE -ne 0) { throw "SDK license check failed with exit code $LASTE
 if ($LASTEXITCODE -ne 0) { throw "Android SDK setup failed with exit code $LASTEXITCODE." }
 
 Write-Host "Running SixthOS tests, lint and release build..."
-$legacyKey = Join-Path $projectRoot ".sdk-cache\user-home\.android\debug.keystore"
-if (-not (Test-Path -LiteralPath $legacyKey)) {
+$legacyKey = @(
+    (Join-Path $projectRoot ".sdk-cache\android-user\debug.keystore"),
+    (Join-Path $projectRoot ".sdk-cache\user-home\.android\debug.keystore")
+) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+if (-not $legacyKey) {
     Write-Warning "No project-local legacy signing key found. Compare the APK certificate with the installed app before updating."
 }
 Push-Location $projectRoot

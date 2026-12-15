@@ -33,10 +33,14 @@ android {
         }
     }
 
-    // v3.3 forced user.home into the project. Keep the existing signing identity
-    // on that workstation without imposing its Windows cache paths on CI.
-    val legacyKey = rootProject.file(".sdk-cache/user-home/.android/debug.keystore")
-    if (legacyKey.isFile) {
+    // Preserve the original workstation signing identity (.sdk-cache/android-user/debug.keystore)
+    // without committing signing material or imposing Windows paths on CI.
+    val legacyKey = sequenceOf(
+        providers.gradleProperty("signingKeystorePath").orNull,
+        ".sdk-cache/android-user/debug.keystore",
+        ".sdk-cache/user-home/.android/debug.keystore",
+    ).filterNotNull().map(rootProject::file).firstOrNull { it.isFile }
+    if (legacyKey != null) {
         signingConfigs.getByName("debug").storeFile = legacyKey
     }
 

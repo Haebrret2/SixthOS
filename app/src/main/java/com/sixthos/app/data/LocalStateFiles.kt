@@ -3,6 +3,8 @@ package com.sixthos.app.data
 import android.util.AtomicFile
 import android.util.Log
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.encodeToJsonElement
@@ -58,8 +60,14 @@ internal class LocalStateFiles(
             atomic.failWrite(stream)
             throw failure
         }
+        val newFile = File(file.path + ".new")
+        if (newFile.isFile) {
+            // On Windows NTFS (Robolectric host) and some FUSE mounts, File.renameTo() inside
+            // AtomicFile.finishWrite() refuses to replace an existing file. Complete the replace.
+            Files.move(newFile.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
         // Android may log a failed rename in finishWrite without throwing.
-        check(!File(file.path + ".new").exists() && file.isFile && file.length() == raw.size.toLong())
+        check(!newFile.exists() && file.isFile && file.length() == raw.size.toLong())
     }.onFailure { Log.w("SixthOS", "Could not save ${file.name}", it) }.isSuccess
 
     fun save(state: AppState): SaveStatus {

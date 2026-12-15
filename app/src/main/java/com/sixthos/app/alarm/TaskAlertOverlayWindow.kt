@@ -326,7 +326,11 @@ internal class TaskAlertOverlayWindow {
     fun dismiss() {
         // This handler belongs to this service instance only.
         mainHandler.removeCallbacksAndMessages(null)
-        dismissInternal()
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            dismissInternal()
+        } else {
+            mainHandler.post { dismissInternal() }
+        }
     }
 
     private fun dismissInternal() {
