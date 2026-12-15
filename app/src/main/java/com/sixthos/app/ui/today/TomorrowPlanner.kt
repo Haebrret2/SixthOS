@@ -1,7 +1,6 @@
 package com.sixthos.app.ui.today
 
 import android.app.TimePickerDialog
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -159,7 +158,7 @@ internal fun TomorrowContent(
                 }
                 Column(Modifier.fillMaxWidth().clip(shape)
                     .background(if (selected) color.copy(alpha = .09f) else SixthPalette.RecessedSurface)
-                    .border(1.dp, if (selected) color.copy(alpha = .5f) else Color.Transparent, shape).animateContentSize()) {
+                    .border(1.dp, if (selected) color.copy(alpha = .5f) else Color.Transparent, shape)) {
                     Row(Modifier.fillMaxWidth().tactileClickable {
                         if (!checked) toggle(true) else expanded = if (selected) null else row.id
                     }.padding(horizontal = 12.dp, vertical = 9.dp),

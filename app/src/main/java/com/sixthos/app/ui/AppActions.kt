@@ -26,6 +26,7 @@ import com.sixthos.app.domain.MistakeReview
 import com.sixthos.app.domain.StateEngine
 import com.sixthos.app.domain.StudyHistory
 import com.sixthos.app.domain.DayReplanner
+import com.sixthos.app.domain.LectureGuide
 import com.sixthos.app.domain.DayPlanner
 import com.sixthos.app.domain.TimeFormat
 import java.time.LocalDate
@@ -172,14 +173,12 @@ class AppActions(
         }
     }
 
-    fun linkLectureToTask(taskId: String, lectureId: String?) {
-        Repository.update { s ->
-            if (StateEngine.isExamPeriodActive(s, NetworkClock.today()) || s.tasks[taskId]?.reviewSubject != null) return@update s
-            val map = s.tasks.toMutableMap()
-            val cur = map[taskId] ?: TaskProgress()
-            map[taskId] = cur.copy(linkedLectureId = lectureId)
-            s.copy(tasks = map)
+    fun linkLectureToTask(shown: ActiveTimer, lectureId: String?) {
+        var changed = false
+        Repository.update { state ->
+            LectureGuide.bind(state, shown, lectureId, NetworkClock.nowDateTime()).also { changed = it != state }
         }
+        if (changed) rescheduleAll() else changedStation()
     }
 
     fun assignLectureToTodayStudyBlock(lectureId: String): TaskDef? {

@@ -360,11 +360,16 @@ object StateEngine {
             ) else durationAdjusted
             // Toggling exam mode must not relabel yesterday's work or waive its paper check.
             val subject = progress?.reviewSubject ?: upcomingExam?.subject?.takeUnless { isResolved(progress?.status) }
+            val linkedSubject = progress?.linkedLectureId?.let { Seed.findLecture(it)?.first }
             when {
                 subject != null && adjusted.category == TaskCategory.STUDY -> adjusted.copy(
                     title = "مراجعة امتحان $subject",
                     requiresPaperCheck = false,
                     hint = "مراجعة مستقلة عن الخطة الكبرى",
+                )
+                linkedSubject != null && adjusted.category == TaskCategory.STUDY -> adjusted.copy(
+                    title = "دراسة: ${linkedSubject.name}",
+                    requiresPaperCheck = adjusted.requiresPaperCheck || linkedSubject.id in setOf("math", "chem", "phys"),
                 )
                 (state.examEveMode || inExamWeek) && adjusted.category in listOf(TaskCategory.CYBER, TaskCategory.READING) -> adjusted.copy(
                     title = if (inExamWeek) "مراجعة نهائية – أسبوع الامتحانات" else "مراجعة مركزة ليلة الامتحان الشهري",
@@ -1001,7 +1006,9 @@ object StateEngine {
 
         val updatedTasks = state.tasks.toMutableMap()
         val prev = updatedTasks[target.id] ?: TaskProgress()
-        updatedTasks[target.id] = prev.copy(linkedLectureId = lectureId)
+        updatedTasks[target.id] = prev.copy(
+            linkedLectureId = lectureId, paperChecked = prev.paperChecked && prev.linkedLectureId == lectureId,
+        )
         return state.copy(tasks = updatedTasks) to target
     }
 

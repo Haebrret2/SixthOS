@@ -22,8 +22,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -77,6 +75,7 @@ import com.sixthos.app.domain.StateEngine
 import com.sixthos.app.domain.TimeFormat
 import com.sixthos.app.domain.DayReplanner
 import com.sixthos.app.domain.CurriculumPlan
+import com.sixthos.app.time.NetworkClock
 import com.sixthos.app.ui.curriculum.LectureProgressSheet
 import com.sixthos.app.ui.AppActions
 import com.sixthos.app.ui.components.AtmosphericBackdrop
@@ -175,7 +174,7 @@ fun TodayScreen(
     var showQueueSheet by remember { mutableStateOf(false) }
     var pendingSwitch by remember(stageKey) { mutableStateOf<TaskDef?>(null) }
     var showTierSheet by remember { mutableStateOf(false) }
-    var showLecturePickerForTaskId by remember { mutableStateOf<String?>(null) }
+    var showLecturePickerForTaskId by remember(today, stageKey) { mutableStateOf<String?>(null) }
     var pendingPaperConfirmTaskId by remember(today, stageKey) { mutableStateOf<String?>(null) }
     var pendingCompleteLectureId by remember { mutableStateOf<String?>(null) }
 
@@ -793,61 +792,21 @@ fun TodayScreen(
         )
     }
 
-    // Quick Lecture Picker Sheet for Study Tasks
-    if (showLecturePickerForTaskId != null) {
-        val tid = showLecturePickerForTaskId!!
-        val currentLinked = state.tasks[tid]?.linkedLectureId
-        val undoneLectures = remember(state.curriculum, state.arabicOptionalIncluded) {
-            Seed.SUBJECTS.flatMap { subj ->
-                subj.lectures.filter { lec ->
-                    state.curriculum[lec.id]?.done != true &&
-                        (subj.id != "ar" || !lec.optional || state.arabicOptionalIncluded)
-                }.map { subj to it }
-            }
-        }
+    if (showLecturePickerForTaskId != null && stage is StageState.RunningTask && !examPeriodActive) {
         ModalBottomSheet(
             onDismissRequest = { showLecturePickerForTaskId = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = SixthPalette.Level2Hero,
-            contentColor = SixthPalette.TextPrimary,
+            containerColor = SixthPalette.Level1Card, contentColor = SixthPalette.TextPrimary,
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text("اختر المحاضرة الحالية", style = SixthType.SectionTitle)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(undoneLectures.take(16), key = { it.second.id }) { (subj, lec) ->
-                        val selected = currentLinked == lec.id
-                        Column(
-                            modifier = Modifier
-                                .width(190.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (selected) SixthPalette.Blue.copy(alpha = 0.16f) else SixthPalette.RecessedSurface)
-                                .border(
-                                    0.8.dp,
-                                    if (selected) SixthPalette.Blue else SixthPalette.HairlineBorder,
-                                    RoundedCornerShape(14.dp),
-                                )
-                                .tactileClickable {
-                                    haptics.tick()
-                                    actions.linkLectureToTask(tid, if (selected) null else lec.id)
-                                    showLecturePickerForTaskId = null
-                                }
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(subj.name, style = SixthType.Micro, color = Color(subj.colorHex))
-                            Text(lec.title, style = SixthType.Body)
-                            val mark = CurriculumPlan.bookmark(state, lec)
-                            if (mark > 0) Text("أكمل من الدقيقة $mark", style = SixthType.Micro, color = SixthPalette.Cyan)
-                        }
-                    }
-                }
-            }
+            LecturePickerContent(
+                state, stage.timer, today, NetworkClock.nowMillis(),
+                onChoose = {
+                    haptics.tick()
+                    actions.linkLectureToTask(stage.timer, it)
+                    showLecturePickerForTaskId = null
+                },
+                onClose = { showLecturePickerForTaskId = null },
+            )
         }
     }
 
