@@ -37,6 +37,8 @@ object TimeFormat {
     /** Strict BiDi LTR isolate so %, x1.8, HH:MM, and YYYY-MM-DD never scramble in RTL prose. */
     fun bidiLtr(raw: String): String = "\u2066$raw\u2069"
 
+    fun fraction(done: Int, total: Int): String = bidiLtr("$done/$total")
+
     fun formatPercent(pct: Int): String = bidiLtr("$pct%")
 
     fun formatMultiplier(mult: Double): String {

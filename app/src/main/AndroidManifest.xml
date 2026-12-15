@@ -42,9 +42,7 @@
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleInstance"
-            android:showWhenLocked="true"
             android:taskAffinity=""
-            android:turnScreenOn="true"
             android:windowSoftInputMode="adjustResize" />
 
         <service
@@ -58,7 +56,7 @@
 
         <receiver
             android:name=".alarm.BootReceiver"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.TIME_SET" />

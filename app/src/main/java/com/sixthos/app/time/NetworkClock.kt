@@ -7,6 +7,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.SystemClock
+import android.provider.Settings
 import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -48,6 +49,8 @@ object NetworkClock {
     private const val PREFS_NAME = "sixth_network_clock"
     private const val KEY_SYNCED_EPOCH = "synced_epoch_ms"
     private const val KEY_SYNCED_ELAPSED = "synced_elapsed_ms"
+    private const val KEY_BOOT = "boot_count"
+    private var bootCount = -1
     private const val KEY_OFFSET_MS = "offset_ms"
     private const val KEY_SOURCE = "source"
     private const val NTP_EPOCH_DELTA_SEC = 2_208_988_800L
@@ -70,14 +73,9 @@ object NetworkClock {
     @Volatile
     private var prefs: SharedPreferences? = null
 
+    // Readers must never combine the epoch of one sample with the elapsed time of another.
     @Volatile
-    private var baseEpochMs: Long = 0L
-
-    @Volatile
-    private var baseElapsedMs: Long = 0L
-
-    @Volatile
-    private var hasValidBootSync: Boolean = false
+    private var anchor: SyncSample? = null
 
     private val _status = MutableStateFlow(ClockSyncStatus())
     val status: StateFlow<ClockSyncStatus> = _status.asStateFlow()
@@ -98,10 +96,12 @@ object NetworkClock {
     fun toDeviceWallMillis(networkEpochMs: Long): Long =
         System.currentTimeMillis() + (networkEpochMs - nowMillis())
 
+    @Synchronized
     fun init(context: Context) {
         val appCtx = context.applicationContext
         if (prefs == null) {
             prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            bootCount = Settings.Global.getInt(appCtx.contentResolver, Settings.Global.BOOT_COUNT, -1)
             restoreFromPrefs()
         }
         if (initialized.compareAndSet(false, true)) {
@@ -112,6 +112,8 @@ object NetworkClock {
 
     private fun restoreFromPrefs() {
         val p = prefs ?: return
+        // elapsedRealtime can exceed a previous boot's sample again after a restart.
+        if (bootCount < 0 || p.getInt(KEY_BOOT, -1) != bootCount) return
         val savedEpoch = p.getLong(KEY_SYNCED_EPOCH, 0L)
         val savedElapsed = p.getLong(KEY_SYNCED_ELAPSED, 0L)
         val savedOffset = p.getLong(KEY_OFFSET_MS, 0L)
@@ -121,9 +123,7 @@ object NetworkClock {
         if (savedEpoch > 1_700_000_000_000L && savedElapsed > 0L && nowElapsed >= savedElapsed) {
             val ageMs = nowElapsed - savedElapsed
             if (ageMs < 48L * 3_600_000L) {
-                baseEpochMs = savedEpoch
-                baseElapsedMs = savedElapsed
-                hasValidBootSync = true
+                anchor = SyncSample(savedEpoch, savedElapsed, savedSource)
                 _status.value = ClockSyncStatus(
                     synced = true,
                     offsetMs = savedOffset,
@@ -153,13 +153,10 @@ object NetworkClock {
     }
 
     fun nowMillis(): Long {
-        if (hasValidBootSync) {
-            val elapsed = SystemClock.elapsedRealtime()
-            if (elapsed >= baseElapsedMs) {
-                return baseEpochMs + (elapsed - baseElapsedMs)
-            }
-        }
-        return System.currentTimeMillis()
+        val sample = anchor ?: return System.currentTimeMillis()
+        val elapsed = SystemClock.elapsedRealtime()
+        return if (elapsed >= sample.elapsedMs) sample.epochMs + (elapsed - sample.elapsedMs)
+        else System.currentTimeMillis()
     }
 
     fun nowDateTime(): LocalDateTime =
@@ -170,7 +167,8 @@ object NetworkClock {
     fun syncAsync(force: Boolean = false) {
         val current = _status.value
         val nowElapsed = SystemClock.elapsedRealtime()
-        if (!force && hasValidBootSync && (nowElapsed - baseElapsedMs) < MIN_RESYNC_INTERVAL_MS) {
+        val sample = anchor
+        if (!force && sample != null && (nowElapsed - sample.elapsedMs) in 0 until MIN_RESYNC_INTERVAL_MS) {
             return
         }
         if (!syncInFlight.compareAndSet(false, true)) return
@@ -189,10 +187,9 @@ object NetworkClock {
                     } else {
                         kotlin.math.abs(offsetMs) >= 1_500L
                     }
-                    baseEpochMs = serverEpochMs
-                    baseElapsedMs = elapsedAtSample
-                    hasValidBootSync = true
+                    anchor = result
                     prefs?.edit()
+                        ?.putInt(KEY_BOOT, bootCount)
                         ?.putLong(KEY_SYNCED_EPOCH, serverEpochMs)
                         ?.putLong(KEY_SYNCED_ELAPSED, elapsedAtSample)
                         ?.putLong(KEY_OFFSET_MS, offsetMs)
@@ -236,6 +233,7 @@ object NetworkClock {
         return try {
             socket.soTimeout = 2500
             val address = InetAddress.getByName(host)
+            socket.connect(address, 123)
             val buffer = ByteArray(48)
             buffer[0] = 0x1B // LI = 0, VN = 3, Mode = 3 (client)
 
@@ -247,8 +245,7 @@ object NetworkClock {
             socket.receive(response)
             val respElapsed = SystemClock.elapsedRealtime()
 
-            val transmitMs = readNtpTimestampMs(buffer, 40)
-            if (transmitMs < 1_700_000_000_000L) return null
+            val transmitMs = serverTransmitTime(buffer, response.length) ?: return null
 
             val rttHalf = ((respElapsed - reqElapsed).coerceAtLeast(0L)) / 2L
             SyncSample(
@@ -259,6 +256,14 @@ object NetworkClock {
         } finally {
             runCatching { socket.close() }
         }
+    }
+
+    internal fun serverTransmitTime(packet: ByteArray, length: Int): Long? {
+        if (length !in 48..packet.size) return null
+        val flags = packet[0].toInt() and 0xff
+        // Ignore unsynchronised replies, non-server packets and invalid strata.
+        if ((flags ushr 6) == 3 || (flags and 7) != 4 || packet[1].toInt() !in 1..15) return null
+        return readNtpTimestampMs(packet, 40).takeIf { it >= 1_700_000_000_000L }
     }
 
     private fun readNtpTimestampMs(buf: ByteArray, offset: Int): Long {
@@ -285,12 +290,13 @@ object NetworkClock {
                     connectTimeout = 3000
                     readTimeout = 3000
                     instanceFollowRedirects = false
+                    useCaches = false
                 }
                 try {
                     val t0 = SystemClock.elapsedRealtime()
-                    conn.connect()
-                    val t1 = SystemClock.elapsedRealtime()
+                    if (conn.responseCode !in 200..299) return@runCatching null
                     val dateHeader = conn.getHeaderField("Date")
+                    val t1 = SystemClock.elapsedRealtime()
                     val serverMs = if (!dateHeader.isNullOrBlank()) {
                         ZonedDateTime.parse(dateHeader, DateTimeFormatter.RFC_1123_DATE_TIME)
                             .toInstant()

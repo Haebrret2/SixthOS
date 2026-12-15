@@ -1,6 +1,8 @@
 package com.sixthos.app.data
 
 import android.content.Context
+import android.util.AtomicFile
+import android.util.Log
 import com.sixthos.app.domain.StateEngine
 import com.sixthos.app.time.NetworkClock
 import kotlinx.coroutines.CoroutineScope
@@ -14,6 +16,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import java.io.File
 
 object Repository {
@@ -37,6 +40,7 @@ object Repository {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val writeMutex = Mutex()
+    private var lastWritten: AppState? = null // Access only under writeMutex.
 
     private val _state = MutableStateFlow(AppState())
     val state: StateFlow<AppState> = _state.asStateFlow()
@@ -59,49 +63,67 @@ object Repository {
             val rolled = StateEngine.rolloverIfNeeded(loaded, NetworkClock.today())
             _state.value = rolled
             initialized = true
-            scope.launch { persist(rolled) }
+            scope.launch { persistLatest() }
         }
     }
 
+    private fun read(file: File): AppState? = runCatching {
+        val raw = AtomicFile(file).openRead().bufferedReader(Charsets.UTF_8).use { it.readText() }
+        decodeStateOrNull(raw)
+    }.getOrNull()
+
     private fun loadFromDisk(): AppState {
-        val file = stateFile
-        if (file != null && file.exists()) {
-            val decoded = runCatching {
-                val raw = file.readText(Charsets.UTF_8)
-                if (raw.isBlank()) null else json.decodeFromString(AppState.serializer(), raw)
-            }.getOrNull()
-            if (decoded != null) return decoded
-            runCatching { corruptFile?.let { backup -> file.copyTo(backup, overwrite = true) } }
+        stateFile?.let { file ->
+            read(file)?.let { return it }
+            if (file.exists()) runCatching { corruptFile?.let { file.copyTo(it, overwrite = true) } }
         }
-        // Fallback: auto-restore from external progress mirror if internal file was absent
-        val mirror = externalMirrorFile
-        if (mirror != null && mirror.exists()) {
-            val restored = runCatching {
-                val raw = mirror.readText(Charsets.UTF_8)
-                if (raw.isBlank()) null else json.decodeFromString(AppState.serializer(), raw)
-            }.getOrNull()
-            if (restored != null) return restored
+        externalMirrorFile?.let { mirror ->
+            read(mirror)?.let { return it }
+            if (mirror.exists()) runCatching {
+                mirror.copyTo(File(mirror.parentFile, "mirror.corrupt.json"), overwrite = true)
+            }
         }
         return AppState()
     }
 
-    private suspend fun persist(snapshot: AppState) {
+    private fun write(file: File, raw: String) {
+        val atomic = AtomicFile(file)
+        val stream = atomic.startWrite()
+        try {
+            stream.write(raw.toByteArray(Charsets.UTF_8))
+            atomic.finishWrite(stream)
+        } catch (failure: Throwable) {
+            atomic.failWrite(stream)
+            throw failure
+        }
+    }
+
+    // Jobs need not start in dispatch order. Read the latest state inside the lock
+    // so an older queued write can never overwrite a newer user action or restore.
+    private suspend fun persistLatest() {
         val file = stateFile ?: return
         writeMutex.withLock {
-            runCatching {
-                val encoded = json.encodeToString(AppState.serializer(), snapshot)
-                val tmp = File(file.parentFile, "$FILE_NAME.tmp")
-                tmp.writeText(encoded, Charsets.UTF_8)
-                if (!tmp.renameTo(file)) {
-                    file.writeText(encoded, Charsets.UTF_8)
-                    tmp.delete()
-                }
-            }
-            // Also keep an ADB-readable external progress mirror for zero-loss updates
-            runCatching {
-                val mirror = externalMirrorFile ?: return@runCatching
-                mirror.parentFile?.mkdirs()
-                mirror.writeText(prettyJson.encodeToString(AppState.serializer(), snapshot), Charsets.UTF_8)
+            val snapshot = _state.value
+            if (snapshot === lastWritten) return@withLock
+            val primaryOk = runCatching { write(file, json.encodeToString(AppState.serializer(), snapshot)) }
+                .onFailure { Log.e("SixthOS", "Internal save failed", it) }
+                .isSuccess
+            val mirrorOk = externalMirrorFile?.let { mirror ->
+                runCatching { write(mirror, encodeState(snapshot)) }
+                    .onFailure { Log.w("SixthOS", "Progress mirror unavailable", it) }
+                    .isSuccess
+            } ?: true
+            lastWritten = if (primaryOk && mirrorOk) snapshot else null
+        }
+    }
+
+    /** Let a receiver finish after the latest claimed alarm or quick action reaches disk. */
+    fun flushAsync(onFinished: () -> Unit) {
+        scope.launch {
+            try {
+                persistLatest()
+            } finally {
+                onFinished()
             }
         }
     }
@@ -112,11 +134,11 @@ object Repository {
             val current = _state.value
             val rolled = StateEngine.rolloverIfNeeded(current, NetworkClock.today())
             next = transform(rolled)
+            if (next == current) return current
             _state.value = next
         }
-        val snapshot = next
-        scope.launch { persist(snapshot) }
-        return snapshot
+        scope.launch { persistLatest() }
+        return next
     }
 
     fun replaceState(newState: AppState): AppState {
@@ -125,7 +147,7 @@ object Repository {
             rolled = StateEngine.rolloverIfNeeded(newState, NetworkClock.today())
             _state.value = rolled
         }
-        scope.launch { persist(rolled) }
+        scope.launch { persistLatest() }
         return rolled
     }
 
@@ -133,11 +155,13 @@ object Repository {
         prettyJson.encodeToString(AppState.serializer(), snapshot)
 
     fun decodeStateOrNull(raw: String): AppState? = runCatching {
-        json.decodeFromString(AppState.serializer(), raw)
+        val obj = json.parseToJsonElement(raw).jsonObject
+        // Unknown keys are allowed, but an unrelated JSON object is not a backup.
+        require(obj.keys.any { it in setOf("lastActiveDate", "tasks", "curriculum", "streak", "history", "monthExams", "focusXp") })
+        json.decodeFromJsonElement(AppState.serializer(), obj)
     }.getOrNull()
 
     fun flushBlocking() {
-        val snapshot = _state.value
-        runBlocking { persist(snapshot) }
+        runBlocking { persistLatest() }
     }
 }

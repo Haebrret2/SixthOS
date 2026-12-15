@@ -18,7 +18,12 @@ import com.sixthos.app.data.TimerMode
 import com.sixthos.app.domain.CompleteOutcome
 import com.sixthos.app.domain.CompleteResult
 import com.sixthos.app.domain.SkipOutcome
+import com.sixthos.app.domain.CurriculumPlan
 import com.sixthos.app.domain.StateEngine
+import com.sixthos.app.domain.StudyHistory
+import com.sixthos.app.domain.DayReplanner
+import com.sixthos.app.domain.TimeFormat
+import java.time.LocalDate
 import com.sixthos.app.time.NetworkClock
 
 class AppActions(
@@ -37,19 +42,31 @@ class AppActions(
         AlarmScheduler.syncAndScheduleAll(appCtx)
     }
 
-    fun startTask(taskId: String, shiftFollowingAlarms: Boolean) {
-        Repository.update { s ->
-            StateEngine.startTask(s, taskId, NetworkClock.nowDateTime(), shiftFollowingAlarms)
+    fun startTask(taskId: String, shiftFollowingAlarms: Boolean, micro: Boolean = false) {
+        val now = NetworkClock.nowDateTime()
+        val result = Repository.update { s ->
+            val started = StateEngine.startTask(s, taskId, now, shiftFollowingAlarms)
+            if (micro && started.activeTimer?.taskId == taskId) {
+                StateEngine.setTimerMode(started, TimerMode.MICRO_15, TimeFormat.toEpochMs(now))
+            } else started
         }
+        if (result.activeTimer?.taskId != taskId) onShowMessage("هذه المحطة غير متاحة الآن")
         rescheduleAll()
     }
 
+    fun reportStudy(date: LocalDate, taskId: String, done: Boolean, paperConfirmed: Boolean) {
+        val now = NetworkClock.nowDateTime()
+        Repository.update { state -> StudyHistory.report(state, now, date, taskId, done, paperConfirmed) }
+        if (date == now.toLocalDate()) syncWithClock()
+    }
+
     fun extendActiveTimer(extraMinutes: Int = 10) {
+        var extended = false
         Repository.update { s ->
-            StateEngine.extendActiveTimer(s, extraMinutes)
+            StateEngine.extendActiveTimer(s, extraMinutes).also { extended = it != s }
         }
         rescheduleAll()
-        onShowMessage("تم تمديد الوقت +$extraMinutes دقائق")
+        onShowMessage(if (extended) "أضفنا $extraMinutes دقائق" else "لا تتّسع الفترة قبل الموعد التالي للتمديد")
     }
 
     fun togglePauseTimer() {
@@ -66,14 +83,7 @@ class AppActions(
         rescheduleAll()
     }
 
-    fun syncPomodoroAdvance() {
-        val timer = Repository.state.value.activeTimer ?: return
-        val advanced = StateEngine.advancePomodoroIfNeeded(timer, NetworkClock.nowMillis())
-        if (advanced != timer) {
-            Repository.update { it.copy(activeTimer = advanced) }
-            AlarmScheduler.rescheduleTimerAlert(appCtx)
-        }
-    }
+    fun syncPomodoroAdvance() = syncWithClock()
 
     fun completeAndAdvance(taskId: String, forceConfirmPaper: Boolean = false): CompleteOutcome {
         var outcome = CompleteOutcome(Repository.state.value, CompleteResult.NOT_FOUND)
@@ -100,12 +110,13 @@ class AppActions(
             outcome = StateEngine.skipAndAdvance(s, taskId, NetworkClock.nowDateTime())
             outcome.state
         }
+        if (outcome.skippedTitle.isEmpty()) return outcome
         rescheduleAll()
         onShowUndoableMessage(
-            "تم إهمال المهمة والانتقال للتالية",
+            "تخطّيت هذه المحطة",
             "تراجع",
         ) {
-            undoLastSkip()
+            if (Repository.state.value.lastSkippedTaskId == taskId) undoLastSkip()
         }
         return outcome
     }
@@ -145,6 +156,7 @@ class AppActions(
 
     fun linkLectureToTask(taskId: String, lectureId: String?) {
         Repository.update { s ->
+            if (StateEngine.isExamPeriodActive(s, NetworkClock.today()) || s.tasks[taskId]?.reviewSubject != null) return@update s
             val map = s.tasks.toMutableMap()
             val cur = map[taskId] ?: TaskProgress()
             map[taskId] = cur.copy(linkedLectureId = lectureId)
@@ -163,16 +175,18 @@ class AppActions(
         if (target != null && lec != null) {
             onShowMessage("تم ربط «${lec.title}» بـ ${target!!.title}")
         }
+        if (target == null) onShowMessage("لا توجد كتلة متاحة للربط. تبقى مراجعات الامتحان مستقلة عن المنهج.")
         return target
     }
 
     fun setTemplateOverride(override: TemplateOverride) {
-        Repository.update { it.copy(templateOverride = override) }
+        Repository.update { StateEngine.changeTemplate(it, override, NetworkClock.today()) }
         syncWithClock()
     }
 
     fun setDayTier(tier: DayTier) {
-        Repository.update { it.copy(dayTier = tier) }
+        val now = NetworkClock.nowDateTime()
+        Repository.update { StateEngine.changeTier(it, tier, now) }
         syncWithClock()
         val msg = when (tier) {
             DayTier.TIER_A -> "الطور الذهبي (A): ٣ كتل دراسية كاملة"
@@ -184,11 +198,23 @@ class AppActions(
     }
 
     fun reblockDayFromNow() {
-        Repository.update { s ->
-            StateEngine.reblockFromNow(s, NetworkClock.nowDateTime())
+        val now = NetworkClock.nowDateTime()
+        var changed = false
+        val result = Repository.update { s ->
+            StateEngine.reblockFromNow(s, now).also { changed = it != s }
         }
         rescheduleAll()
-        onShowMessage("أُعيد ترتيب بقية يومك بهدوء — محطتك جاهزة الآن")
+        val minute = TimeFormat.minOfDay(now)
+        val gate = StateEngine.studyGate(result, now.toLocalDate(), minute)
+        val message = when {
+            changed -> "رتّبنا بقية اليوم. ابدأ من هنا."
+            gate.allDone -> "حققت هدف الدراسة اليوم"
+            now.plusMinutes(45) > now.toLocalDate().atStartOfDay().plusMinutes(DayReplanner.BEDTIME.toLong()) ->
+                "بقي أقل من ٤٥ دقيقة قبل النوم. نبدأ غداً."
+            result.activeTimer != null -> "حافظنا على مؤقّت المحطة الحالية"
+            else -> "لا تتّسع الفترة الحالية لكتلة جديدة. احتفظنا بجدولك."
+        }
+        onShowMessage(message)
     }
 
     fun setExamEveMode(enabled: Boolean) {
@@ -211,6 +237,14 @@ class AppActions(
         onShowMessage("تم التراجع عن الانتكاسة")
     }
 
+    fun saveLecturePosition(lectureId: String, minute: Int) {
+        var changed = false
+        Repository.update { state ->
+            CurriculumPlan.savePosition(state, lectureId, minute).also { changed = it != state }
+        }
+        if (changed) onShowMessage(if (minute > 0) "حفظنا موضعك عند الدقيقة $minute" else "مسحنا موضع التوقّف")
+    }
+
     fun toggleLectureDone(lectureId: String, done: Boolean) {
         Repository.update { s -> StateEngine.toggleLectureDone(s, lectureId, done) }
     }
@@ -221,6 +255,7 @@ class AppActions(
 
     fun updateMonthExam(exam: MonthExam) {
         Repository.update { s -> StateEngine.updateMonthExam(s, exam) }
+        syncWithClock()
     }
 
     fun addMistake(subjectId: String, chapter: String, question: String, solution: String) {
@@ -292,7 +327,7 @@ class AppActions(
             next[alarmId] = setting
             s.copy(blockAlarmOverrides = next)
         }
-        AlarmScheduler.rescheduleAlarms(appCtx)
+        rescheduleAll()
     }
 
     fun upsertCustomAlarm(alarm: CustomAlarm) {
@@ -320,7 +355,7 @@ class AppActions(
     }
 
     fun stopRingtonePreview() {
-        SoundPlayer.stop()
+        SoundPlayer.stopPreview()
     }
 
     fun scheduleLockScreenTestAlarm() {

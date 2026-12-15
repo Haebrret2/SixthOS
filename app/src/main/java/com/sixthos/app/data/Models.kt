@@ -111,6 +111,10 @@ data class TaskProgress(
     val startedAtMs: Long? = null,
     val completedAtMs: Long? = null,
     val savedMin: Int = 0,
+    val confirmedAway: Boolean = false,
+    val goalAtCompletion: Int? = null,
+    val reviewSubject: String? = null,
+    val plannedStartMin: Int? = null,
 )
 
 @Immutable
@@ -124,7 +128,12 @@ data class ActiveTimer(
     val pomoPhaseEndMs: Long = blockEndMs,
     val pomoCycle: Int = 1,
     val pausedAtMs: Long? = null,
-)
+    // Keep the full block deadline while temporarily working in a 15-minute spark.
+    val fullBlockEndMs: Long? = null,
+) {
+    val nextBoundaryMs: Long get() =
+        if (mode == TimerMode.POMODORO) minOf(blockEndMs, pomoPhaseEndMs) else blockEndMs
+}
 
 @Immutable
 @Serializable
@@ -149,6 +158,34 @@ data class DayRecord(
     val totalCount: Int,
     val ratePercent: Int,
     val bonusMinutes: Int,
+    // Null means a pre-3.4 all-stations record, not a zero-study day.
+    val studyGoal: Int? = null,
+    val studyBlocks: List<StudyBlockRecord> = emptyList(),
+) {
+    val studyDone: Int get() = studyBlocks.count { it.status == TaskStatus.DONE }
+    val hasStudyResult: Boolean get() = studyGoal != null &&
+        (studyDone > 0 || studyBlocks.any { it.status == TaskStatus.SKIPPED })
+}
+
+@Immutable
+@Serializable
+data class StudyBlockRecord(
+    val id: String = "",
+    val title: String = "",
+    val startMin: Int = 0,
+    val status: TaskStatus = TaskStatus.EXPIRED,
+    val requiresPaper: Boolean = false,
+    val confirmedAway: Boolean = false,
+)
+
+@Immutable
+@Serializable
+data class SkipCheckpoint(
+    val target: TaskProgress? = null,
+    val timer: ActiveTimer? = null,
+    val shift: AlarmShift? = null,
+    val nextId: String? = null,
+    val nextProgress: TaskProgress? = null,
 )
 
 @Immutable
@@ -164,6 +201,7 @@ data class LectureDef(
 data class LectureProgress(
     val done: Boolean = false,
     val confirmed: Boolean = false,
+    val positionMin: Int = 0,
 )
 
 @Immutable
@@ -199,13 +237,6 @@ data class MistakeItem(
     val solution: String,
     val mastered: Boolean = false,
     val createdDate: String,
-)
-
-@Immutable
-data class WorkoutPlan(
-    val index: Int,
-    val title: String,
-    val exercises: List<String>,
 )
 
 @Immutable
@@ -254,6 +285,8 @@ data class StreakState(
     val pillarStreaks: List<Int> = listOf(0, 0, 0, 0),
     val pillarBest: List<Int> = listOf(0, 0, 0, 0),
     val relapsedToday: List<Boolean> = listOf(false, false, false, false),
+    val beforeRelapse: List<Int>? = null,
+    val beforeRelapseOverall: Int? = null,
 )
 
 @Immutable
@@ -326,7 +359,14 @@ data class AlarmOccurrence(
     val isCustom: Boolean = false,
     val durationSec: Int = 10,
     val subtitle: String = "",
-)
+) {
+    val categoryLabel: String get() = when {
+        isSnooze -> "تذكير"
+        !isCustom && id.startsWith("timer_") -> "تنبيه المؤقّت"
+        !isCustom && id == "w4" -> "دوام المدرسة"
+        else -> category.labelAr
+    }
+}
 
 @Immutable
 data class WeekPlan(
@@ -373,6 +413,7 @@ data class AppState(
     val focusXpToday: Int = 0,
     val cyberManualUnlockDate: String = "",
     val lastSkippedTaskId: String? = null,
+    val skipCheckpoint: SkipCheckpoint? = null,
     val examPeriodMode: Boolean = true,
     val examsInitializedV31: Boolean = false,
     val dayTier: DayTier = DayTier.AUTO,

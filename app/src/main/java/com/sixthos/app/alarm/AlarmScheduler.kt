@@ -21,17 +21,14 @@ import com.sixthos.app.data.AlarmStyle
 import com.sixthos.app.data.AppState
 import com.sixthos.app.data.Repository
 import com.sixthos.app.data.Ringtone
-import com.sixthos.app.data.Seed
 import com.sixthos.app.data.Snooze
 import com.sixthos.app.data.TaskCategory
 import com.sixthos.app.data.TaskDef
 import com.sixthos.app.data.TaskStatus
 import com.sixthos.app.data.TemplateOverride
-import com.sixthos.app.data.TimerMode
 import com.sixthos.app.domain.StateEngine
 import com.sixthos.app.domain.TimeFormat
 import com.sixthos.app.time.NetworkClock
-import kotlinx.coroutines.flow.MutableStateFlow
 import java.time.LocalDateTime
 import kotlin.random.Random
 
@@ -76,8 +73,6 @@ object AlarmScheduler {
     const val NAP_WEEKEND_ID = "nap_h"
     const val NAP_WORKDAY_MIN = 815 // 13:35 (25m before 14:00 afternoon study block)
     const val NAP_WEEKEND_MIN = 815 // 13:35
-
-    val nextScheduledOccurrence = MutableStateFlow<AlarmOccurrence?>(null)
 
     fun defaultSettingForTask(task: TaskDef): AlarmSetting {
         if (task.id == "w2" || task.id == "h2") {
@@ -163,12 +158,12 @@ object AlarmScheduler {
         )
     }
 
-    fun computeOccurrences(state: AppState, now: LocalDateTime): List<AlarmOccurrence> {
+    fun computeOccurrences(state: AppState, now: LocalDateTime, todayOnly: Boolean = false): List<AlarmOccurrence> {
         val today = now.toLocalDate()
         val firedSet = state.firedKeys.toHashSet()
         val result = mutableListOf<AlarmOccurrence>()
 
-        for (dayOffset in 0L..1L) {
+        for (dayOffset in 0L..(if (todayOnly) 0L else 1L)) {
             val date = today.plusDays(dayOffset)
             val dateStr = date.toString()
             val isToday = dayOffset == 0L
@@ -177,9 +172,11 @@ object AlarmScheduler {
                 if (isToday) state.templateOverride else TemplateOverride.AUTO,
             )
             val tasks = if (isToday) {
-                StateEngine.todayTasks(state, date, TimeFormat.minOfDay(now))
+                StateEngine.scheduledTasks(state, date, TimeFormat.minOfDay(now))
             } else {
-                if (template == TemplateOverride.WEEKEND) Seed.WEEKEND_TASKS else Seed.WORKDAY_TASKS
+                StateEngine.todayTasks(
+                    AppState(monthExams = state.monthExams, examPeriodMode = state.examPeriodMode), date, 0,
+                )
             }
 
             for (task in tasks) {
@@ -232,15 +229,15 @@ object AlarmScheduler {
             val afterNapTaskId = if (template == TemplateOverride.WEEKEND) "h6" else "w6"
             val napSetting = state.blockAlarmOverrides[napId] ?: defaultNapSetting()
             val napTaskStatus = if (isToday) state.tasks[afterNapTaskId]?.status else null
+            val effNapMin = if (template == TemplateOverride.WEEKEND) NAP_WEEKEND_MIN else NAP_WORKDAY_MIN
             val napStillRelevant = !isToday || (
-                tasks.any { it.id == afterNapTaskId } &&
+                tasks.any { it.id == afterNapTaskId && StateEngine.effectiveTimes(it, tasks, state.alarmShift).first > effNapMin } &&
                     napTaskStatus != TaskStatus.DONE &&
                     napTaskStatus != TaskStatus.ACTIVE &&
                     napTaskStatus != TaskStatus.SKIPPED &&
                     napTaskStatus != TaskStatus.EXPIRED
                 )
             if (napSetting.enabled && napStillRelevant) {
-                val effNapMin = if (template == TemplateOverride.WEEKEND) NAP_WEEKEND_MIN else NAP_WORKDAY_MIN
                 val key = "${dateStr}_${napId}_${TimeFormat.formatMinOfDay(effNapMin)}"
                 if (key !in firedSet) {
                     val triggerMs = TimeFormat.toEpochMs(date.atTime(effNapMin / 60, effNapMin % 60))
@@ -262,7 +259,12 @@ object AlarmScheduler {
                 }
             }
 
-            // Custom alarms
+        }
+
+        // A weekly custom alarm may be the only enabled alarm.
+        for (offset in 0L..(if (todayOnly) 0L else 7L)) {
+            val date = today.plusDays(offset)
+            val dateStr = date.toString()
             val isoDay = date.dayOfWeek.value
             for (custom in state.customAlarms) {
                 if (!custom.enabled || isoDay !in custom.days) continue
@@ -309,7 +311,7 @@ object AlarmScheduler {
                     isSnooze = true,
                     isCustom = false,
                     durationSec = 10,
-                    subtitle = "تجربة منبه الـ ١٠ ثوانٍ فوق الشاشة",
+                    subtitle = if (snooze.originalAlarmId == "test") "اختبار تنبيه لعشر ثوانٍ" else "انتهت الغفوة",
                 ),
             )
         }
@@ -322,12 +324,50 @@ object AlarmScheduler {
         return computeOccurrences(state, now).filter { it.triggerAtMs > nowMs }
     }
 
-    fun syncAndScheduleAll(context: Context) {
+    /** UI projection only. Do not queue a timer twice, or mutate the live state when previewing it. */
+    fun nextAlert(state: AppState, now: LocalDateTime): AlarmOccurrence? {
+        val upcoming = upcomingOccurrences(state, now).firstOrNull()
+        val timer = state.activeTimer ?: return upcoming
+        if (timer.pausedAtMs != null || state.blockAlarmOverrides[timer.taskId]?.enabled == false) return upcoming
+        val target = timer.nextBoundaryMs
+        if (target <= TimeFormat.toEpochMs(now) || (upcoming != null && upcoming.triggerAtMs < target)) return upcoming
+        // Use the same priority when a custom reminder and a timer are simultaneous.
+        val preview = AlarmReconciler.reconcile(state, TimeFormat.fromEpochMs(target)).alert ?: return upcoming
+        return if (preview.id == "timer_${timer.taskId}" && target == timer.blockEndMs) {
+            preview.copy(label = preview.label.replaceFirst("انتهى وقت ", "نهاية "))
+        } else preview
+    }
+
+    @Synchronized
+    fun syncAndScheduleAll(context: Context, deliver: Boolean = true): Boolean {
         val appCtx = context.applicationContext
         val now = NetworkClock.nowDateTime()
-        Repository.update { s -> StateEngine.syncWithClock(s, now).state }
+        var alert: AlarmOccurrence? = null
+        Repository.update { state ->
+            val result = AlarmReconciler.reconcile(state, now)
+            alert = result.alert
+            result.state
+        }
+        val event = alert?.takeIf { deliver }
+        val ringing = event != null && event.style == AlarmStyle.FULL && RingService.start(appCtx, event)
+        if (event != null && !ringing) {
+            NotificationHelper.postTaskAlert(appCtx, event.label, event.subtitle.ifBlank { event.categoryLabel })
+        }
         rescheduleAlarms(appCtx)
         rescheduleTimerAlert(appCtx)
+        return ringing
+    }
+
+    private fun schedule(am: AlarmManager, target: Long, show: PendingIntent, pending: PendingIntent) {
+        if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) {
+            try {
+                am.setAlarmClock(AlarmManager.AlarmClockInfo(target, show), pending)
+                return
+            } catch (_: SecurityException) {
+                // Permission can be revoked between check and scheduling.
+            }
+        }
+        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, target, pending)
     }
 
     fun rescheduleAlarms(context: Context) {
@@ -335,7 +375,6 @@ object AlarmScheduler {
         val now = NetworkClock.nowDateTime()
         val state = Repository.state.value
         val next = upcomingOccurrences(state, now).firstOrNull()
-        nextScheduledOccurrence.value = next
 
         val am = appCtx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val intent = Intent(appCtx, AlarmReceiver::class.java)
@@ -362,12 +401,7 @@ object AlarmScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val canExact = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
-        if (canExact) {
-            am.setAlarmClock(AlarmManager.AlarmClockInfo(wallTriggerMs, showPi), pi)
-        } else {
-            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, wallTriggerMs, pi)
-        }
+        schedule(am, wallTriggerMs, showPi, pi)
     }
 
     fun rescheduleTimerAlert(context: Context) {
@@ -392,23 +426,30 @@ object AlarmScheduler {
         }
 
         val nowMs = NetworkClock.nowMillis()
-        val timer = StateEngine.advancePomodoroIfNeeded(rawTimer, nowMs)
-        val taskTitle = StateEngine.todayTasks(state, NetworkClock.today(), TimeFormat.minOfDay(NetworkClock.nowDateTime()))
-            .firstOrNull { it.id == timer.taskId }?.title ?: "المهمة الحالية"
+        val timer = rawTimer
+        val now = TimeFormat.fromEpochMs(nowMs)
+        val task = StateEngine.todayTasks(state, now.toLocalDate(), TimeFormat.minOfDay(now))
+            .firstOrNull { it.id == timer.taskId }
+        val taskTitle = task?.title ?: "المهمة الحالية"
 
-        val targetMs = if (timer.mode == TimerMode.POMODORO) {
-            minOf(timer.blockEndMs, timer.pomoPhaseEndMs)
-        } else {
-            timer.blockEndMs
-        }
+        val targetMs = timer.nextBoundaryMs
 
         val isPaused = timer.pausedAtMs != null
         val remainingText = TimeFormat.formatCountdown(targetMs - (timer.pausedAtMs ?: nowMs))
         val wallTargetMs = NetworkClock.toDeviceWallMillis(targetMs)
             .coerceAtLeast(System.currentTimeMillis() + 500L)
-        NotificationHelper.showOngoingTimer(appCtx, taskTitle, wallTargetMs, isPaused, remainingText)
+        NotificationHelper.showOngoingTimer(
+            appCtx, taskTitle, wallTargetMs, isPaused, remainingText, timer,
+            task?.requiresPaperCheck == true && state.tasks[timer.taskId]?.paperChecked != true,
+        )
 
-        if (!isPaused && targetMs > nowMs) {
+        // Even a muted timer must expire and remove its ongoing notification.
+        if (isPaused || state.blockAlarmOverrides[timer.taskId]?.enabled == false) {
+            val cleanupMs = if (isPaused) StateEngine.timerDeadline(state, timer) else targetMs
+            if (cleanupMs > nowMs) {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, NetworkClock.toDeviceWallMillis(cleanupMs), pi)
+            }
+        } else if (targetMs > nowMs) {
             val showIntent = Intent(appCtx, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }
@@ -418,13 +459,7 @@ object AlarmScheduler {
                 showIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-            val canExact = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
-            if (canExact) {
-                // setAlarmClock guarantees Android 15 Doze + Background FGS exemption!
-                am.setAlarmClock(AlarmManager.AlarmClockInfo(wallTargetMs, showPi), pi)
-            } else {
-                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, wallTargetMs, pi)
-            }
+            schedule(am, wallTargetMs, showPi, pi)
         }
     }
 

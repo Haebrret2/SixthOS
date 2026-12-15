@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -154,7 +155,7 @@ fun AlarmRingScreen(
                     cornerRadius = 16.dp,
                 )
                 StatusCapsule(
-                    text = occurrence.category.labelAr,
+                    text = occurrence.categoryLabel,
                     accent = accent,
                 )
                 Text(
@@ -254,17 +255,17 @@ fun AlarmRingScreen(
                         onClick = { validatePuzzleIfRequired(onDismissAndStartTask) },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(54.dp)
+                            .heightIn(min = 54.dp)
                             .pressScale(),
                         shape = RoundedCornerShape(16.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = SixthPalette.Emerald,
-                            contentColor = Color.White,
+                            contentColor = SixthPalette.ZenAbyss,
                         ),
                     ) {
                         Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(22.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("إيقاف المنبه وبدء المهمة فوراً", style = SixthType.CardTitle, color = Color.White)
+                        Text("إيقاف المنبه وبدء المهمة فوراً", style = SixthType.CardTitle, color = SixthPalette.ZenAbyss)
                     }
                 }
 
@@ -272,12 +273,12 @@ fun AlarmRingScreen(
                     onClick = { validatePuzzleIfRequired(onDismissOnly) },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(56.dp)
+                        .heightIn(min = 56.dp)
                         .pressScale(),
                     shape = RoundedCornerShape(18.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (isPreview) accent else SixthPalette.Rose,
-                        contentColor = Color.White,
+                        contentColor = SixthPalette.ZenAbyss,
                     ),
                 ) {
                     Icon(
@@ -289,7 +290,7 @@ fun AlarmRingScreen(
                     Text(
                         text = if (isPreview) "إغلاق المعاينة" else "إيقاف فوري",
                         style = SixthType.CardTitle,
-                        color = Color.White,
+                        color = SixthPalette.ZenAbyss,
                     )
                 }
 

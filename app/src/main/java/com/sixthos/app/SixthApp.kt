@@ -42,6 +42,6 @@ class SixthApp : Application() {
                 ContextCompat.RECEIVER_NOT_EXPORTED,
             )
         }
-        AlarmScheduler.syncAndScheduleAll(this)
+        // Let the entry component reconcile first. A cold alarm must see the pre-sync timer.
     }
 }
