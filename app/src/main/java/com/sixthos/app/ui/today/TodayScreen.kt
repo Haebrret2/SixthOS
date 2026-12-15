@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -399,7 +398,7 @@ fun TodayScreen(
                             PrimaryButton(
                                 text = when {
                                     currentStage.nextTask == null -> "أنجزتُها"
-                                    currentStage.nextTask.isFixedTime -> "أنجزتُها · وقت راحة"
+                                    state.keepScheduledBreaks || currentStage.nextTask.isFixedTime -> "أنجزتُها · وقت راحة"
                                     else -> "أنجزتُها وانتقل للتالية"
                                 },
                                 icon = Icons.Rounded.CheckCircle,
@@ -745,95 +744,24 @@ fun TodayScreen(
         }
     }
 
-    // Optional Full-Day Queue Sheet (Only visible when user explicitly taps the bottom peek bar)
     if (showQueueSheet) {
         ModalBottomSheet(
             onDismissRequest = { showQueueSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = SixthPalette.Level2Hero,
-            contentColor = SixthPalette.TextPrimary,
+            containerColor = SixthPalette.Level1Card,
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text("جدول اليوم (اختياري)", style = SixthType.SectionTitle)
-                Text("اختر محطة قادمة للبدء، أو افتح السجل لتأكيد دراسة سابقة.", style = SixthType.Micro)
-                LazyColumn(
-                    modifier = Modifier.height(420.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(tasks, key = { "q_${it.id}" }) { t ->
-                        val st = state.tasks[t.id]?.status ?: TaskStatus.PENDING
-                        val (effS, effE) = state.activeTimer?.takeIf { it.taskId == t.id }?.let {
-                            TimeFormat.minOfDay(TimeFormat.fromEpochMs(it.startedAtMs)) to
-                                TimeFormat.minOfDay(TimeFormat.fromEpochMs(it.blockEndMs))
-                        } ?: StateEngine.effectiveTimes(t, tasks, state.alarmShift)
-                        val isCurrent = state.activeTimer?.taskId == t.id
-                        val statusLabel = when {
-                            isCurrent -> "الآن"
-                            st == TaskStatus.DONE -> "مُنجزة"
-                            st == TaskStatus.SKIPPED -> "تخطّيتها"
-                            st == TaskStatus.EXPIRED -> if (t.category == TaskCategory.STUDY) "غير مسجّلة · افتح السجل" else "انتهى وقتها"
-                            else -> "قادمة"
-                        }
-                        val statusColor = when {
-                            isCurrent -> SixthPalette.Blue
-                            st == TaskStatus.DONE -> SixthPalette.Emerald
-                            st == TaskStatus.SKIPPED || st == TaskStatus.EXPIRED -> SixthPalette.TextMuted
-                            else -> SixthPalette.TextSecondary
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (isCurrent) SixthPalette.Blue.copy(alpha = 0.14f) else SixthPalette.RecessedSurface)
-                                .border(
-                                    0.8.dp,
-                                    if (isCurrent) SixthPalette.Blue.copy(alpha = 0.4f) else SixthPalette.HairlineMuted,
-                                    RoundedCornerShape(14.dp),
-                                )
-                                .tactileClickable(enabled = (st == TaskStatus.PENDING && !t.isFixedTime &&
-                                    (stage !is StageState.RunningTask || !stage.task.isFixedTime)) ||
-                                    (st == TaskStatus.EXPIRED && t.category == TaskCategory.STUDY)) {
-                                    haptics.tick()
-                                    showQueueSheet = false
-                                    if (st == TaskStatus.EXPIRED) showReview = true
-                                    else if (stage is StageState.RunningTask) pendingSwitch = t
-                                    else actions.startTask(t.id, shiftFollowingAlarms = false)
-                                }
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Text(
-                                text = TimeFormat.bidiLtr(TimeFormat.formatMinOfDay(effS)),
-                                style = SixthType.Micro,
-                                color = statusColor,
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = t.title,
-                                    style = SixthType.Body,
-                                    color = if (st == TaskStatus.DONE || st == TaskStatus.SKIPPED || st == TaskStatus.EXPIRED) {
-                                        SixthPalette.TextMuted
-                                    } else {
-                                        SixthPalette.TextPrimary
-                                    },
-                                )
-                                Text(
-                                    text = "${TimeFormat.formatTimeRange(effS, effE)} · $statusLabel",
-                                    style = SixthType.Micro,
-                                    color = statusColor,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+            DayScheduleContent(
+                state, tasks,
+                onKeepBreaks = actions::setKeepScheduledBreaks,
+                onUndo = { actions.undoLastSkip(); showQueueSheet = false },
+                onReview = { showQueueSheet = false; showReview = true },
+                onStart = { task ->
+                    haptics.tick()
+                    showQueueSheet = false
+                    if (stage is StageState.RunningTask) pendingSwitch = task
+                    else actions.startTask(task.id, shiftFollowingAlarms = false)
+                },
+            )
         }
     }
 

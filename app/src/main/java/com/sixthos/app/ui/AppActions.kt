@@ -184,6 +184,10 @@ class AppActions(
         syncWithClock()
     }
 
+    fun setKeepScheduledBreaks(enabled: Boolean) {
+        Repository.update { it.copy(keepScheduledBreaks = enabled) }
+    }
+
     fun setDayTier(tier: DayTier) {
         val now = NetworkClock.nowDateTime()
         Repository.update { StateEngine.changeTier(it, tier, now) }

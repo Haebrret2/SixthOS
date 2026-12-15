@@ -186,6 +186,8 @@ data class SkipCheckpoint(
     val shift: AlarmShift? = null,
     val nextId: String? = null,
     val nextProgress: TaskProgress? = null,
+    val launchedTimer: ActiveTimer? = null,
+    val launchedProgress: TaskProgress? = null,
 )
 
 @Immutable
@@ -417,4 +419,5 @@ data class AppState(
     val examPeriodMode: Boolean = true,
     val examsInitializedV31: Boolean = false,
     val dayTier: DayTier = DayTier.AUTO,
+    val keepScheduledBreaks: Boolean = false,
 )

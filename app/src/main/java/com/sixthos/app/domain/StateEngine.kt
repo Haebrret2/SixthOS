@@ -818,8 +818,8 @@ object StateEngine {
     }
 
     /**
-     * Completes a task (awarding XP + saved minutes) and IMMEDIATELY transitions
-     * the stage to the next pending task so the student stays in effortless flow.
+     * Only an explicit finish earns XP. The preferred transition policy also
+     * applies to quick actions from notifications.
      */
     fun completeAndAdvance(
         state: AppState,
@@ -872,9 +872,7 @@ object StateEngine {
         )
 
         val nextPending = followingTask(nextState, now, tasks, idx)
-        if (nextPending != null && !nextPending.isFixedTime && !isTaskLocked(nextPending, nextState, date)) {
-            nextState = startTask(nextState, nextPending.id, now, shiftFollowingAlarms = true)
-        }
+        nextState = afterExplicitAction(nextState, nextPending, now)
 
         val examIsolated = prev.reviewSubject != null || isExamPeriodActive(state, date)
         return CompleteOutcome(
@@ -887,14 +885,20 @@ object StateEngine {
         )
     }
 
+    private fun afterExplicitAction(state: AppState, next: TaskDef?, now: LocalDateTime): AppState {
+        // A slot already in progress can still start with its true deadline.
+        if (state.keepScheduledBreaks) return syncWithClock(state, now).state
+        if (next == null || next.isFixedTime || isTaskLocked(next, state, now.toLocalDate())) return state
+        return startTask(state, next.id, now, shiftFollowingAlarms = true)
+    }
+
     private fun followingTask(state: AppState, now: LocalDateTime, previous: List<TaskDef>, index: Int): TaskDef? {
         val eligible = scheduledTasks(state, now.toLocalDate(), TimeFormat.minOfDay(now)).map { it.id }.toSet()
         return previous.drop(index + 1).firstOrNull { it.id in eligible && !isResolved(state.tasks[it.id]?.status) }
     }
 
     /**
-     * Intentionally ignores/cancels a task for today (zero guilt) and IMMEDIATELY
-     * advances the stage to the next pending task.
+     * A deliberate skip is separate from an elapsed, unrecorded window.
      */
     fun skipAndAdvance(state: AppState, taskId: String, now: LocalDateTime): SkipOutcome {
         val date = now.toLocalDate()
@@ -916,16 +920,16 @@ object StateEngine {
         )
 
         val nextPending = followingTask(nextState, now, tasks, idx)
-        if (nextPending != null && !nextPending.isFixedTime && !isTaskLocked(nextPending, nextState, date)) {
-            nextState = startTask(nextState, nextPending.id, now, shiftFollowingAlarms = true)
-        }
+        nextState = afterExplicitAction(nextState, nextPending, now)
 
         val launched = nextState.activeTimer?.taskId
         return SkipOutcome(
             state = nextState.copy(
                 lastSkippedTaskId = taskId,
                 skipCheckpoint = SkipCheckpoint(
-                    state.tasks[taskId], state.activeTimer, state.alarmShift, launched, launched?.let { state.tasks[it] },
+                    target = state.tasks[taskId], timer = state.activeTimer, shift = state.alarmShift,
+                    nextId = launched, nextProgress = launched?.let { state.tasks[it] },
+                    launchedTimer = nextState.activeTimer, launchedProgress = launched?.let { nextState.tasks[it] },
                 ),
             ),
             skippedTitle = task.title,
@@ -933,10 +937,19 @@ object StateEngine {
         )
     }
 
+    /** Do not undo over a different station, changed timer or subsequently linked lecture. */
+    fun canUndoLastSkip(state: AppState): Boolean {
+        val id = state.lastSkippedTaskId ?: return false
+        val checkpoint = state.skipCheckpoint ?: return false
+        if (state.tasks[id]?.status != TaskStatus.SKIPPED || state.activeTimer?.taskId != checkpoint.nextId) return false
+        return checkpoint.nextId == null || (checkpoint.launchedTimer == state.activeTimer &&
+            checkpoint.launchedProgress == state.tasks[checkpoint.nextId])
+    }
+
     fun undoLastSkip(state: AppState, now: LocalDateTime): AppState {
+        if (!canUndoLastSkip(state) || state.lastActiveDate != now.toLocalDate().toString()) return state
         val id = state.lastSkippedTaskId ?: return state
         val checkpoint = state.skipCheckpoint ?: return state
-        if (state.tasks[id]?.status != TaskStatus.SKIPPED || state.activeTimer?.taskId != checkpoint.nextId) return state
         val tasks = state.tasks.toMutableMap()
         fun restore(key: String, progress: TaskProgress?) {
             if (progress == null) tasks.remove(key) else tasks[key] = progress
