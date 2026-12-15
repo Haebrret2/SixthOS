@@ -158,6 +158,10 @@ object StateEngine {
         val earnedGoal = completed.mapNotNull { it.goalAtCompletion }.minOrNull() ?: 3
         if (earnedGoal == 1) return DayTier.TIER_C
         var missed = 0
+        // A cancellation reduces the number of available slots. It is never a missed study.
+        val rescueAfter = (study.size - 1).coerceAtLeast(1)
+        val evening = 18 * 60
+        var spansEvening = false
         for (slot in study) {
             val progress = state.tasks[slot.id]
             if (progress?.status == TaskStatus.DONE) continue
@@ -168,7 +172,7 @@ object StateEngine {
             val timer = state.activeTimer?.takeIf { it.taskId == slot.id }
             val start = progress?.plannedStartMin ?: effectiveTimes(slot, base, state.alarmShift).first
             val duration = when {
-                missed >= 2 && completed.isEmpty() -> 45
+                completed.isEmpty() && (missed >= rescueAfter || start >= evening) -> 45
                 missed >= 1 || earnedGoal == 2 -> 75
                 else -> slot.durationMin
             }
@@ -176,9 +180,12 @@ object StateEngine {
                 timer.pausedAtMs == null && timer.blockEndMs <= TimeFormat.toEpochMs(date.atStartOfDay().plusMinutes(nowMin.toLong()))
             } else start + duration <= nowMin
             if (passed) missed++
+            // A slot that started before 18:00 keeps its agreed end on a cold launch as well.
+            val started = timer?.let { TimeFormat.minOfDay(TimeFormat.fromEpochMs(it.startedAtMs)) } ?: start
+            if (!passed && started < evening && nowMin >= evening) spansEvening = true
         }
         return when {
-            completed.isEmpty() && (missed >= 2 || nowMin >= 18 * 60) -> DayTier.TIER_C
+            completed.isEmpty() && (missed >= rescueAfter || (nowMin >= evening && !spansEvening)) -> DayTier.TIER_C
             missed >= 1 || earnedGoal == 2 -> DayTier.TIER_B
             else -> DayTier.TIER_A
         }
