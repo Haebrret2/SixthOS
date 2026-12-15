@@ -7,7 +7,6 @@ import android.provider.Settings
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -31,7 +29,6 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.BatteryChargingFull
-import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -68,7 +65,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sixthos.app.alarm.AlarmRingScreen
 import com.sixthos.app.alarm.AlarmScheduler
@@ -137,7 +133,7 @@ fun AlarmsScreen(
     }
 
     val nextAlarm = remember(state, nowMinute) {
-        AlarmScheduler.upcomingOccurrences(state, nowMinute).firstOrNull()
+        AlarmScheduler.nextAlert(state, nowMinute)
     }
 
     val blockAlarms = remember(scheduleTab, state.blockAlarmOverrides) {
@@ -207,7 +203,12 @@ fun AlarmsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     StatusCapsule(
-                        text = if (nextAlarm != null) "المنبه القادم" else "لا يوجد منبه",
+                        text = when {
+                            nextAlarm == null -> "لا يوجد منبه"
+                            nextAlarm.style == AlarmStyle.NOTIFY -> "إشعار قادم"
+                            nextAlarm.id.startsWith("timer_") -> "تنبيه المؤقّت"
+                            else -> "المنبه القادم"
+                        },
                         accent = SixthPalette.Blue,
                         icon = Icons.Rounded.Alarm,
                     )
@@ -220,15 +221,17 @@ fun AlarmsScreen(
 
                 if (nextAlarm != null) {
                     Text(
-                        text = TimeFormat.formatClock(nextAlarm.triggerAtMs),
+                        text = TimeFormat.bidiLtr(TimeFormat.formatClock(nextAlarm.triggerAtMs)),
                         style = SixthType.BedsideClock,
                     )
+                    val alarmDate = TimeFormat.fromEpochMs(nextAlarm.triggerAtMs).toLocalDate()
+                    if (alarmDate != nowMinute.toLocalDate()) {
+                        Text(TimeFormat.formatArabicDate(alarmDate), style = SixthType.Meta)
+                    }
                     Spacer(Modifier.height(4.dp))
                     Text(
                         text = nextAlarm.label,
                         style = SixthType.CardTitle,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
                     )
                     Spacer(Modifier.height(6.dp))
                     Row(
@@ -236,7 +239,8 @@ fun AlarmsScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = SixthPalette.TextSecondary, modifier = Modifier.size(14.dp))
-                        Text(nextAlarm.ringtone.titleAr, style = SixthType.Micro)
+                        Text(if (nextAlarm.style == AlarmStyle.NOTIFY) "إشعار فقط" else nextAlarm.ringtone.titleAr,
+                            style = SixthType.Micro)
                     }
 
                     Spacer(Modifier.height(18.dp))
@@ -433,8 +437,8 @@ fun AlarmsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                    Text("منبه جديد", style = SixthType.Micro, color = Color.White)
+                    Icon(Icons.Rounded.Add, contentDescription = null, tint = SixthPalette.ZenAbyss, modifier = Modifier.size(16.dp))
+                    Text("منبه جديد", style = SixthType.Micro, color = SixthPalette.ZenAbyss)
                 }
             }
         }
@@ -464,8 +468,6 @@ fun AlarmsScreen(
                             Text(
                                 text = alarm.label.ifBlank { "منبه مخصص" },
                                 style = SixthType.Meta,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                         IconButton(onClick = { deletingCustomAlarm = alarm }, modifier = Modifier.size(34.dp)) {
@@ -694,7 +696,7 @@ fun AlarmsScreen(
                                 .padding(vertical = 9.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(shortName.take(2), style = SixthType.Micro, color = if (active) Color.White else SixthPalette.TextSecondary)
+                            Text(shortName.take(2), style = SixthType.Micro, color = if (active) SixthPalette.ZenAbyss else SixthPalette.TextSecondary)
                         }
                     }
                 }
@@ -781,12 +783,11 @@ fun NextAlarmCountdownText(
     accent: Color,
 ) {
     val nowMs by rememberTickerMs(enabled = true, periodMs = 1000L)
-    val diffMin = ((triggerAtMs - nowMs).coerceAtLeast(0L) / 60_000L).toInt()
-    val text = if (diffMin < 1) {
-        val sec = ((triggerAtMs - nowMs).coerceAtLeast(0L) / 1000L).toInt()
-        "يرن بعد ${sec}ث"
-    } else {
-        "يرن بعد ${TimeFormat.formatDurationAr(diffMin)}"
+    val remaining = (triggerAtMs - nowMs).coerceAtLeast(0L)
+    val text = when {
+        remaining < 60_000L -> "بعد ${(remaining + 999L) / 1000L}ث"
+        remaining >= 86_400_000L -> TimeFormat.formatDaysAr((remaining / 86_400_000L).toInt())
+        else -> "بعد ${TimeFormat.formatDurationAr(((remaining + 59_999L) / 60_000L).toInt())}"
     }
     StatusCapsule(text = text, accent = accent)
 }

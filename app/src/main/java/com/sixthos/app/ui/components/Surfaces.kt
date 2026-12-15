@@ -52,10 +52,10 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.sixthos.app.data.AlarmCategory
@@ -83,7 +83,7 @@ fun AtmosphericBackdrop(
             .fillMaxSize()
             .background(SixthPalette.Level0Canvas)
             .drawBehind {
-                drawCircle(
+                drawRect(
                     brush = Brush.radialGradient(
                         colors = listOf(
                             smoothAccent.copy(alpha = 0.19f),
@@ -94,7 +94,7 @@ fun AtmosphericBackdrop(
                         radius = size.maxDimension * 0.68f,
                     ),
                 )
-                drawCircle(
+                drawRect(
                     brush = Brush.radialGradient(
                         colors = listOf(SixthPalette.Blue.copy(alpha = 0.06f), Color.Transparent),
                         center = Offset(size.width * 0.88f, size.height * 0.34f),
@@ -170,7 +170,7 @@ fun HeroSpecularCard(
             .clip(shape)
             .background(bgBrush)
             .drawBehind {
-                drawCircle(
+                drawRect(
                     brush = Brush.radialGradient(
                         colors = listOf(smoothAccent.copy(alpha = glowAlpha), Color.Transparent),
                         center = Offset(size.width * 0.5f, size.height * 0.12f),
@@ -287,6 +287,7 @@ fun PrimaryButton(
     accent: Color = SixthPalette.Blue,
     enabled: Boolean = true,
 ) {
+    val ink = if (accent.luminance() >= 0.20f) SixthPalette.ZenAbyss else Color.White
     Button(
         onClick = onClick,
         enabled = enabled,
@@ -297,7 +298,7 @@ fun PrimaryButton(
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = accent,
-            contentColor = Color.White,
+            contentColor = ink,
             disabledContainerColor = SixthPalette.SurfaceElevated,
             disabledContentColor = SixthPalette.TextMuted,
         ),
@@ -310,11 +311,9 @@ fun PrimaryButton(
         Text(
             text = text,
             style = SixthType.Body,
-            color = if (enabled) Color.White else SixthPalette.TextMuted,
+            color = if (enabled) ink else SixthPalette.TextMuted,
             textAlign = TextAlign.Center,
-            maxLines = 2,
             softWrap = true,
-            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -364,9 +363,7 @@ fun SecondaryButton(
             style = SixthType.Body,
             color = if (enabled) textColor else SixthPalette.TextMuted,
             textAlign = TextAlign.Center,
-            maxLines = 2,
             softWrap = true,
-            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -424,7 +421,7 @@ fun StatusCapsule(
 ) {
     Row(
         modifier = modifier
-            .clip(CircleShape)
+            .clip(RoundedCornerShape(14.dp))
             .background(accent.copy(alpha = 0.13f))
             .padding(horizontal = 10.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -442,9 +439,7 @@ fun StatusCapsule(
             text = text,
             style = SixthType.Micro,
             color = accent,
-            maxLines = 2,
             softWrap = true,
-            overflow = TextOverflow.Ellipsis,
         )
     }
 }

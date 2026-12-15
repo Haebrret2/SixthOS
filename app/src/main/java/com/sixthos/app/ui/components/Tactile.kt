@@ -22,6 +22,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
@@ -175,7 +178,9 @@ fun <T> SegmentedPillBar(
                             onSelect(key)
                         }
                     }
-                    .padding(vertical = 10.dp, horizontal = 8.dp),
+                    .semantics { this.selected = isSelected }
+                    .heightIn(min = 44.dp)
+                    .padding(vertical = 7.dp, horizontal = 4.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -183,9 +188,7 @@ fun <T> SegmentedPillBar(
                     style = SixthType.Body,
                     color = fg,
                     textAlign = TextAlign.Center,
-                    maxLines = 2,
                     softWrap = true,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

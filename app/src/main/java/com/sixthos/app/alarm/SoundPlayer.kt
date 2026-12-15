@@ -3,6 +3,7 @@ package com.sixthos.app.alarm
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.util.Log
 import com.sixthos.app.data.Ringtone
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,35 +21,51 @@ object SoundPlayer {
     private const val SAMPLE_RATE = 44100
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    @Volatile
-    private var playJob: Job? = null
-
-    @Volatile
+    private var alarmJob: Job? = null
+    private var previewJob: Job? = null
     private var previewTimeoutJob: Job? = null
 
+    // A preview timeout or leaving the alarms tab must never silence a real alert.
+    @Synchronized
     fun startLoop(ringtone: Ringtone) {
-        stop()
-        playJob = scope.launch {
-            playStream(this, ringtone)
-        }
+        stopPreview()
+        alarmJob?.cancel()
+        alarmJob = play(ringtone)
     }
 
+    @Synchronized
     fun preview(ringtone: Ringtone, durationMs: Long = 3500L) {
-        stop()
-        playJob = scope.launch {
-            playStream(this, ringtone)
-        }
+        if (alarmJob?.isActive == true) return
+        stopPreview()
+        val sample = play(ringtone)
+        previewJob = sample
         previewTimeoutJob = scope.launch {
             delay(durationMs)
-            stop()
+            sample.cancel()
         }
     }
 
-    fun stop() {
+    @Synchronized
+    fun stopPreview() {
         previewTimeoutJob?.cancel()
         previewTimeoutJob = null
-        playJob?.cancel()
-        playJob = null
+        previewJob?.cancel()
+        previewJob = null
+    }
+
+    @Synchronized
+    fun stopAlarm() {
+        alarmJob?.cancel()
+        alarmJob = null
+    }
+
+    private fun play(ringtone: Ringtone) = scope.launch {
+        try {
+            playStream(this, ringtone)
+        } catch (e: RuntimeException) {
+            // AudioTrack construction can fail on a device without a usable output.
+            Log.w("SixthOS", "Alarm audio unavailable", e)
+        }
     }
 
     private fun playStream(coroScope: CoroutineScope, ringtone: Ringtone) {
@@ -88,10 +105,8 @@ object SoundPlayer {
                     chunk[i] = (v * 32767.0).toInt().toShort()
                     sampleIndex++
                 }
-                track.write(chunk, 0, chunk.size)
+                if (track.write(chunk, 0, chunk.size) <= 0) break
             }
-        } catch (_: Throwable) {
-            // AudioTrack may throw on abrupt cancellation
         } finally {
             runCatching { track.pause() }
             runCatching { track.flush() }

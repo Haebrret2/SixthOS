@@ -1,6 +1,7 @@
 package com.sixthos.app.data
 
 import android.content.Context
+import android.util.Log
 import com.sixthos.app.domain.StateEngine
 import com.sixthos.app.time.NetworkClock
 import kotlinx.coroutines.CoroutineScope
@@ -11,16 +12,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
-import java.io.File
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.JsonObject
 
 object Repository {
-    private const val FILE_NAME = "sixth_os_v1.json"
-    private const val AUTO_MIRROR_NAME = "sixth_os_auto_backup.json"
-    private const val CORRUPT_BACKUP = "state.corrupt.json"
-
     val json: Json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
@@ -37,71 +36,56 @@ object Repository {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val writeMutex = Mutex()
+    private var lastWritten: AppState? = null // Access only under writeMutex.
 
     private val _state = MutableStateFlow(AppState())
     val state: StateFlow<AppState> = _state.asStateFlow()
 
     @Volatile
     private var initialized: Boolean = false
-    private var stateFile: File? = null
-    private var externalMirrorFile: File? = null
-    private var corruptFile: File? = null
+    private var files: LocalStateFiles? = null
+    private val _saveStatus = MutableStateFlow(SaveStatus.CHECKING)
+    val saveStatus: StateFlow<SaveStatus> = _saveStatus.asStateFlow()
 
     fun init(context: Context) {
         if (initialized) return
         synchronized(this) {
             if (initialized) return
             val appCtx = context.applicationContext
-            stateFile = File(appCtx.filesDir, FILE_NAME)
-            externalMirrorFile = appCtx.getExternalFilesDir(null)?.let { File(it, AUTO_MIRROR_NAME) }
-            corruptFile = File(appCtx.filesDir, CORRUPT_BACKUP)
-            val loaded = loadFromDisk()
+            val storage = LocalStateFiles(appCtx.filesDir) { appCtx.getExternalFilesDir(null) }
+            val loaded = storage.load()
+            files = storage
             val rolled = StateEngine.rolloverIfNeeded(loaded, NetworkClock.today())
             _state.value = rolled
             initialized = true
-            scope.launch { persist(rolled) }
+            scope.launch { persistLatest() }
         }
     }
 
-    private fun loadFromDisk(): AppState {
-        val file = stateFile
-        if (file != null && file.exists()) {
-            val decoded = runCatching {
-                val raw = file.readText(Charsets.UTF_8)
-                if (raw.isBlank()) null else json.decodeFromString(AppState.serializer(), raw)
-            }.getOrNull()
-            if (decoded != null) return decoded
-            runCatching { corruptFile?.let { backup -> file.copyTo(backup, overwrite = true) } }
-        }
-        // Fallback: auto-restore from external progress mirror if internal file was absent
-        val mirror = externalMirrorFile
-        if (mirror != null && mirror.exists()) {
-            val restored = runCatching {
-                val raw = mirror.readText(Charsets.UTF_8)
-                if (raw.isBlank()) null else json.decodeFromString(AppState.serializer(), raw)
-            }.getOrNull()
-            if (restored != null) return restored
-        }
-        return AppState()
-    }
-
-    private suspend fun persist(snapshot: AppState) {
-        val file = stateFile ?: return
+    // Jobs need not start in dispatch order. Read the latest state inside the lock
+    // so an older queued write can never overwrite a newer user action or restore.
+    private suspend fun persistLatest() {
+        val storage = files ?: return
         writeMutex.withLock {
-            runCatching {
-                val encoded = json.encodeToString(AppState.serializer(), snapshot)
-                val tmp = File(file.parentFile, "$FILE_NAME.tmp")
-                tmp.writeText(encoded, Charsets.UTF_8)
-                if (!tmp.renameTo(file)) {
-                    file.writeText(encoded, Charsets.UTF_8)
-                    tmp.delete()
-                }
-            }
-            // Also keep an ADB-readable external progress mirror for zero-loss updates
-            runCatching {
-                val mirror = externalMirrorFile ?: return@runCatching
-                mirror.parentFile?.mkdirs()
-                mirror.writeText(prettyJson.encodeToString(AppState.serializer(), snapshot), Charsets.UTF_8)
+            val snapshot = _state.value
+            if (snapshot === lastWritten) return@withLock
+            val status = runCatching { storage.save(snapshot) }
+                .onFailure { Log.e("SixthOS", "Progress save failed", it) }
+                .getOrDefault(SaveStatus.FAILED)
+            lastWritten = if (status == SaveStatus.BOTH) snapshot else null
+            _saveStatus.value = status
+        }
+    }
+
+    suspend fun retrySave() = withContext(Dispatchers.IO) { persistLatest() }
+
+    /** Let a receiver finish after the latest claimed alarm or quick action reaches disk. */
+    fun flushAsync(onFinished: () -> Unit) {
+        scope.launch {
+            try {
+                persistLatest()
+            } finally {
+                onFinished()
             }
         }
     }
@@ -112,11 +96,11 @@ object Repository {
             val current = _state.value
             val rolled = StateEngine.rolloverIfNeeded(current, NetworkClock.today())
             next = transform(rolled)
+            if (next == current) return current
             _state.value = next
         }
-        val snapshot = next
-        scope.launch { persist(snapshot) }
-        return snapshot
+        scope.launch { persistLatest() }
+        return next
     }
 
     fun replaceState(newState: AppState): AppState {
@@ -125,7 +109,7 @@ object Repository {
             rolled = StateEngine.rolloverIfNeeded(newState, NetworkClock.today())
             _state.value = rolled
         }
-        scope.launch { persist(rolled) }
+        scope.launch { persistLatest() }
         return rolled
     }
 
@@ -133,11 +117,16 @@ object Repository {
         prettyJson.encodeToString(AppState.serializer(), snapshot)
 
     fun decodeStateOrNull(raw: String): AppState? = runCatching {
-        json.decodeFromString(AppState.serializer(), raw)
+        decodeState(json.parseToJsonElement(raw).jsonObject)
     }.getOrNull()
 
+    internal fun decodeState(obj: JsonObject): AppState {
+        // Unknown keys are allowed, but an unrelated JSON object is not a backup.
+        require(obj.keys.any { it in setOf("lastActiveDate", "tasks", "curriculum", "streak", "history", "monthExams", "focusXp") })
+        return json.decodeFromJsonElement(AppState.serializer(), obj)
+    }
+
     fun flushBlocking() {
-        val snapshot = _state.value
-        runBlocking { persist(snapshot) }
+        runBlocking { persistLatest() }
     }
 }

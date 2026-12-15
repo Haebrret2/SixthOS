@@ -22,6 +22,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,6 +32,7 @@ import kotlinx.coroutines.launch
 class RingService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val overlay = TaskAlertOverlayWindow()
     private var timeoutJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var screenWakeLock: PowerManager.WakeLock? = null
@@ -54,7 +56,14 @@ class RingService : Service() {
                     stopRinging()
                     return START_NOT_STICKY
                 }
-                startRinging(occ)
+                try {
+                    startRinging(occ)
+                } catch (_: SecurityException) {
+                    fallbackToNotification(occ)
+                } catch (_: IllegalStateException) {
+                    // Android can disallow promotion after the process was launched.
+                    fallbackToNotification(occ)
+                }
                 return START_NOT_STICKY
             }
             else -> {
@@ -64,9 +73,14 @@ class RingService : Service() {
         }
     }
 
+    private fun fallbackToNotification(occ: AlarmOccurrence) {
+        stopRinging()
+        NotificationHelper.postTaskAlert(this, occ.label, occ.subtitle.ifBlank { occ.categoryLabel })
+    }
+
     private fun startRinging(occ: AlarmOccurrence) {
         NotificationHelper.ensureChannels(this)
-        val durationMs = occ.durationSec.coerceIn(5, 60) * 1000L
+        val durationMs = occ.durationSec.coerceIn(1, 10) * 1000L
         _currentAlarm.value = occ
         _ringEndsAtElapsedMs.value = SystemClock.elapsedRealtime() + durationMs
 
@@ -91,7 +105,7 @@ class RingService : Service() {
 
         val notification = NotificationCompat.Builder(this, NotificationHelper.CHANNEL_ALARMS_RING)
             .setSmallIcon(R.drawable.ic_stat_sixth)
-            .setContentTitle(occ.category.labelAr)
+            .setContentTitle(occ.categoryLabel)
             .setContentText(occ.label)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setPriority(NotificationCompat.PRIORITY_MAX)
@@ -120,7 +134,7 @@ class RingService : Service() {
 
         // Show floating over-screen banner on top of ANY app (YouTube, browser, launcher) on Android 15!
         if (Settings.canDrawOverlays(this)) {
-            TaskAlertOverlayWindow.show(
+            overlay.show(
                 context = this,
                 occurrence = occ,
                 durationMs = durationMs,
@@ -138,7 +152,7 @@ class RingService : Service() {
         // Strict auto-shutoff after 10 seconds (or configured durationSec)
         timeoutJob?.cancel()
         timeoutJob = scope.launch {
-            delay(durationMs)
+            delay((_ringEndsAtElapsedMs.value - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
             stopRinging()
         }
     }
@@ -194,27 +208,27 @@ class RingService : Service() {
         getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
     }
 
-    private fun stopRinging() {
+    private fun clearRing() {
+        AlarmReceiver.releaseBridgeLock()
         timeoutJob?.cancel()
         timeoutJob = null
-        TaskAlertOverlayWindow.dismiss()
-        SoundPlayer.stop()
+        overlay.dismiss()
+        SoundPlayer.stopAlarm()
         stopVibration()
         releaseWakeLock()
         _currentAlarm.value = null
         _ringEndsAtElapsedMs.value = 0L
+    }
+
+    private fun stopRinging() {
+        clearRing()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
     override fun onDestroy() {
-        timeoutJob?.cancel()
-        TaskAlertOverlayWindow.dismiss()
-        SoundPlayer.stop()
-        stopVibration()
-        releaseWakeLock()
-        _currentAlarm.value = null
-        _ringEndsAtElapsedMs.value = 0L
+        scope.cancel()
+        clearRing()
         super.onDestroy()
     }
 
@@ -230,17 +244,16 @@ class RingService : Service() {
         /** Monotonic (SystemClock.elapsedRealtime) deadline so wall-clock jumps never affect the ring. */
         val ringEndsAtElapsedMs: StateFlow<Long> = _ringEndsAtElapsedMs.asStateFlow()
 
-        fun start(context: Context, occurrence: AlarmOccurrence) {
+        fun start(context: Context, occurrence: AlarmOccurrence): Boolean {
             val json = Repository.json.encodeToString(AlarmOccurrence.serializer(), occurrence)
             val intent = Intent(context, RingService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_OCCURRENCE_JSON, json)
             }
-            runCatching { context.startForegroundService(intent) }
+            return runCatching { context.startForegroundService(intent) != null }.getOrDefault(false)
         }
 
         fun stop(context: Context) {
-            TaskAlertOverlayWindow.dismiss()
             val intent = Intent(context, RingService::class.java).setAction(ACTION_STOP)
             runCatching { context.startService(intent) }
         }

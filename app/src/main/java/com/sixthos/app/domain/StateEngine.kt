@@ -6,7 +6,7 @@ import com.sixthos.app.data.ActiveTimer
 import com.sixthos.app.data.AlarmShift
 import com.sixthos.app.data.AppState
 import com.sixthos.app.data.CyberLog
-import com.sixthos.app.data.DayRecord
+import com.sixthos.app.data.SkipCheckpoint
 import com.sixthos.app.data.DayTier
 import com.sixthos.app.data.LectureProgress
 import com.sixthos.app.data.MistakeItem
@@ -146,25 +146,43 @@ object StateEngine {
         return TimeFormat.toEpochMs(nextDate.atTime(firstMin / 60, firstMin % 60))
     }
 
-    /**
-     * Resolves today's behavioral energy tier (A = Full 3 blocks, B = Realistic Rescue 2 blocks, C = Survival Floor 1 block).
-     * Automatically downgrades guilt-free if earlier study blocks were missed!
-     */
+    internal fun templateTasks(state: AppState, date: LocalDate): List<TaskDef> =
+        if (resolveTemplate(date, state.templateOverride) == TemplateOverride.WEEKEND) Seed.WEEKEND_TASKS
+        else Seed.WORKDAY_TASKS
+
+    // Evaluate missed windows in order, including linked PENDING slots. A day first
+    // opened at 15:20 should look the same as a day synchronized every minute.
     fun resolveEffectiveTier(state: AppState, date: LocalDate, nowMin: Int): DayTier {
         if (state.dayTier != DayTier.AUTO) return state.dayTier
-        val base = when (resolveTemplate(date, state.templateOverride)) {
-            TemplateOverride.WEEKEND -> Seed.WEEKEND_TASKS
-            else -> Seed.WORKDAY_TASKS
-        }
-        val studyBlocks = base.filter { it.category == TaskCategory.STUDY }
-        val doneStudy = studyBlocks.count { state.tasks[it.id]?.status == TaskStatus.DONE }
-        val missedStudy = studyBlocks.count {
-            val st = state.tasks[it.id]?.status
-            st == TaskStatus.EXPIRED || st == TaskStatus.SKIPPED || (st == null && it.endMin <= nowMin)
+        val base = templateTasks(state, date)
+        val study = base.filter { it.category == TaskCategory.STUDY }
+        val completed = study.mapNotNull { state.tasks[it.id] }.filter { it.status == TaskStatus.DONE }
+        // Finishing a rescue block must not raise the goal again.
+        val earnedGoal = completed.mapNotNull { it.goalAtCompletion }.minOrNull() ?: 3
+        if (earnedGoal == 1) return DayTier.TIER_C
+        var missed = 0
+        for (slot in study) {
+            val progress = state.tasks[slot.id]
+            if (progress?.status == TaskStatus.DONE) continue
+            if (progress?.status == TaskStatus.SKIPPED || progress?.status == TaskStatus.EXPIRED) {
+                missed++
+                continue
+            }
+            val timer = state.activeTimer?.takeIf { it.taskId == slot.id }
+            val start = progress?.plannedStartMin ?: effectiveTimes(slot, base, state.alarmShift).first
+            val duration = when {
+                missed >= 2 && completed.isEmpty() -> 45
+                missed >= 1 || earnedGoal == 2 -> 75
+                else -> slot.durationMin
+            }
+            val passed = if (timer != null) {
+                timer.pausedAtMs == null && timer.blockEndMs <= TimeFormat.toEpochMs(date.atStartOfDay().plusMinutes(nowMin.toLong()))
+            } else start + duration <= nowMin
+            if (passed) missed++
         }
         return when {
-            doneStudy == 0 && (missedStudy >= 2 || nowMin >= 18 * 60) -> DayTier.TIER_C
-            missedStudy >= 1 -> DayTier.TIER_B
+            completed.isEmpty() && (missed >= 2 || nowMin >= 18 * 60) -> DayTier.TIER_C
+            missed >= 1 || earnedGoal == 2 -> DayTier.TIER_B
             else -> DayTier.TIER_A
         }
     }
@@ -175,6 +193,12 @@ object StateEngine {
         else -> 3
     }
 
+    fun studyMinutesForTier(tier: DayTier): Int = when (tier) {
+        DayTier.TIER_C -> 45
+        DayTier.TIER_B -> 75
+        else -> 90
+    }
+
     fun tierBadgeLabelAr(tier: DayTier, isAuto: Boolean): String = when (tier) {
         DayTier.TIER_A -> "طور A · الذهبي (٣ كتل)"
         DayTier.TIER_B -> if (isAuto) "طور B تلقائي · إنقاذ واقعي (كتلتان)" else "طور B · الواقعي (كتلتان)"
@@ -182,14 +206,14 @@ object StateEngine {
         DayTier.AUTO -> "تلقائي ذكي"
     }
 
-    fun xpForTask(task: TaskDef, savedMin: Int): Int {
+    fun xpForTask(task: TaskDef): Int {
         val base = when (task.category) {
-            TaskCategory.STUDY -> 60
+            TaskCategory.STUDY -> StudyHistory.STUDY_XP
             TaskCategory.READING, TaskCategory.WORKOUT, TaskCategory.CYBER -> 35
             TaskCategory.SCHOOL -> 25
             TaskCategory.ROUTINE, TaskCategory.NAP -> 15
         }
-        return base + savedMin.coerceIn(0, 30)
+        return base // No incentive to tap Done as quickly as possible.
     }
 
     fun levelInfo(xp: Int): FocusLevelInfo {
@@ -216,9 +240,65 @@ object StateEngine {
             }
         }
 
+    /** Preserve real accomplishments by study ordinal when changing a school day to a holiday. */
+    fun changeTemplate(state: AppState, override: TemplateOverride, date: LocalDate): AppState {
+        val next = state.copy(templateOverride = override)
+        val old = templateTasks(state, date)
+        val new = templateTasks(next, date)
+        if (old == new) return next
+        val updated = state.tasks.toMutableMap()
+        var timer = state.activeTimer
+        for (task in old) {
+            val index = old.filter { it.category == task.category }.indexOf(task)
+            val other = new.filter { it.category == task.category }.getOrNull(index)
+            val progress = state.tasks[task.id] ?: continue
+            if (other == null) {
+                if (timer?.taskId == task.id) {
+                    timer = null
+                    updated[task.id] = progress.copy(status = TaskStatus.PENDING)
+                }
+                continue
+            }
+            updated.remove(task.id)
+            if (progress.status != TaskStatus.EXPIRED || progress.linkedLectureId != null) {
+                updated[other.id] = progress.copy(plannedStartMin = null,
+                    status = if (progress.status == TaskStatus.EXPIRED) TaskStatus.PENDING else progress.status)
+            }
+            if (timer?.taskId == task.id) timer = timer.copy(taskId = other.id)
+        }
+        return next.copy(tasks = updated, activeTimer = timer, alarmShift = null, skipCheckpoint = null, lastSkippedTaskId = null)
+    }
+
+    /** Changing today's goal is not a restart. A lighter tier caps remaining work,
+     * while a higher tier never takes away an agreed break by extending a timer. */
+    fun changeTier(state: AppState, tier: DayTier, now: LocalDateTime): AppState {
+        if (tier == state.dayTier) return state
+        val revised = state.copy(
+            dayTier = tier, alarmShift = null, lastSkippedTaskId = null, skipCheckpoint = null,
+            tasks = state.tasks.mapValues { (_, value) ->
+                if (isResolved(value.status)) value else value.copy(plannedStartMin = null)
+            },
+        )
+        val timer = state.activeTimer ?: return revised
+        val date = now.toLocalDate()
+        if (templateTasks(state, date).none { it.id == timer.taskId && it.category == TaskCategory.STUDY }) {
+            return revised
+        }
+        val effective = resolveEffectiveTier(revised, date, TimeFormat.minOfDay(now))
+        val reference = timer.pausedAtMs ?: TimeFormat.toEpochMs(now)
+        val cap = reference + studyMinutesForTier(effective) * 60_000L
+        return revised.copy(activeTimer = timer.copy(
+            blockEndMs = minOf(timer.blockEndMs, cap),
+            pomoPhaseEndMs = minOf(timer.pomoPhaseEndMs, cap),
+            fullBlockEndMs = timer.fullBlockEndMs?.coerceAtMost(cap),
+        ))
+    }
+
     fun nextUpcomingExam(state: AppState, today: LocalDate): MonthExam? {
         val todayStr = today.toString()
-        return state.monthExams.firstOrNull { !it.done && (it.date == null || it.date >= todayStr) }
+        return state.monthExams.asSequence()
+            .filter { !it.done && (it.date == null || it.date >= todayStr) }
+            .minByOrNull { it.date ?: "9999-12-31" }
     }
 
     fun isExamPeriodActive(state: AppState, today: LocalDate): Boolean =
@@ -238,22 +318,16 @@ object StateEngine {
             s = s.copy(streak = s.streak.copy(pillarStreaks = pStreaks, pillarBest = pBest, relapsedToday = pRel))
         }
         if (!s.examsInitializedV31) {
-            s = s.copy(
-                monthExams = Seed.defaultMonthExams(),
-                examPeriodMode = true,
-                examsInitializedV31 = true,
-            )
+            // Deserialization supplies defaults for absent fields. Preserve imported edits.
+            s = s.copy(examsInitializedV31 = true)
         }
         return s
     }
 
     fun todayTasks(state: AppState, date: LocalDate, nowMin: Int? = null): List<TaskDef> {
-        val base = when (resolveTemplate(date, state.templateOverride)) {
-            TemplateOverride.WEEKEND -> Seed.WEEKEND_TASKS
-            else -> Seed.WORKDAY_TASKS
-        }
+        val base = templateTasks(state, date)
         val upcomingExam = if (state.examPeriodMode) nextUpcomingExam(state, date) else null
-        val inExamWeek = !date.isBefore(Seed.EXAM_WEEK_START)
+        val inExamWeek = date in Seed.EXAM_WEEK_START..Seed.MID_YEAR_EXAM_DATE
         val effectiveNowMin = nowMin ?: if (date == NetworkClock.today()) {
             TimeFormat.minOfDay(NetworkClock.nowDateTime())
         } else {
@@ -272,34 +346,54 @@ object StateEngine {
             base.filter {
                 it.category == TaskCategory.STUDY ||
                     it.category == TaskCategory.SCHOOL ||
-                    it.id == activeId
+                    it.id == activeId || state.tasks[it.id]?.status == TaskStatus.DONE
             }
         } else {
             base
         }
 
         return filtered.map { task ->
-            val adjusted = if (effTier == DayTier.TIER_C && task.category == TaskCategory.STUDY) {
-                task.copy(endMin = task.startMin + 45)
-            } else if (effTier == DayTier.TIER_B && task.category == TaskCategory.STUDY) {
-                task.copy(endMin = task.startMin + 75)
-            } else {
-                task
-            }
+            val progress = state.tasks[task.id]
+            val durationAdjusted = if (task.category == TaskCategory.STUDY)
+                task.copy(endMin = task.startMin + studyMinutesForTier(effTier)) else task
+            val start = progress?.plannedStartMin?.takeIf { !task.isFixedTime && it in 0..1439 }
+            val adjusted = if (start != null) durationAdjusted.copy(
+                startMin = start, endMin = (start + durationAdjusted.durationMin).coerceAtMost(1439)
+            ) else durationAdjusted
+            // Toggling exam mode must not relabel yesterday's work or waive its paper check.
+            val subject = progress?.reviewSubject ?: upcomingExam?.subject?.takeUnless { isResolved(progress?.status) }
             when {
-                upcomingExam != null && adjusted.category == TaskCategory.STUDY -> adjusted.copy(
-                    title = "مراجعة امتحان ${upcomingExam.subject}",
+                subject != null && adjusted.category == TaskCategory.STUDY -> adjusted.copy(
+                    title = "مراجعة امتحان $subject",
                     requiresPaperCheck = false,
-                    hint = "موعد الامتحان: ${upcomingExam.dateLabel} — مستثناة من الخطة الكبرى",
+                    hint = "مراجعة مستقلة عن الخطة الكبرى",
                 )
-                (state.examEveMode || inExamWeek) && adjusted.category == TaskCategory.CYBER -> adjusted.copy(
+                (state.examEveMode || inExamWeek) && adjusted.category in listOf(TaskCategory.CYBER, TaskCategory.READING) -> adjusted.copy(
                     title = if (inExamWeek) "مراجعة نهائية – أسبوع الامتحانات" else "مراجعة مركزة ليلة الامتحان الشهري",
-                    category = TaskCategory.STUDY,
+                    // Optional revision in the reading window never inflates the study target.
                     isRewardLocked = false,
                     requiresPaperCheck = false,
                     hint = "تركيز كامل على المراجعة وتثبيت النقاط المهمة للامتحان",
                 )
                 else -> adjusted
+            }
+        }.sortedBy { it.startMin }
+    }
+
+    /** Shared by the stage, alarm selection and auto-start. Keep past slots available for review. */
+    fun scheduledTasks(state: AppState, date: LocalDate, nowMin: Int): List<TaskDef> {
+        val tasks = todayTasks(state, date, nowMin)
+        val goal = targetStudyGoalForTier(resolveEffectiveTier(state, date, nowMin))
+        val done = tasks.count { it.category == TaskCategory.STUDY && state.tasks[it.id]?.status == TaskStatus.DONE }
+        val activeStudy = tasks.any { it.category == TaskCategory.STUDY && it.id == state.activeTimer?.taskId }
+        var remaining = (goal - done - if (activeStudy) 1 else 0).coerceAtLeast(0)
+        return tasks.filter { task ->
+            when {
+                task.category != TaskCategory.STUDY || task.id == state.activeTimer?.taskId ||
+                    isResolved(state.tasks[task.id]?.status) -> true
+                effectiveTimes(task, tasks, state.alarmShift).second <= nowMin -> false
+                remaining == 0 -> false
+                else -> { remaining--; true }
             }
         }
     }
@@ -314,22 +408,24 @@ object StateEngine {
     fun studyGate(state: AppState, date: LocalDate, nowMin: Int? = null): StudyGate {
         val studyTasks = todayTasks(state, date, nowMin).filter { it.category == TaskCategory.STUDY }
         val done = studyTasks.count { state.tasks[it.id]?.status == TaskStatus.DONE }
-        val paperTasks = studyTasks.filter { it.requiresPaperCheck }
+        val minute = nowMin ?: if (date == NetworkClock.today()) TimeFormat.minOfDay(NetworkClock.nowDateTime()) else 0
+        val goal = targetStudyGoalForTier(resolveEffectiveTier(state, date, minute))
+        val paperTasks = studyTasks.filter { it.requiresPaperCheck && state.tasks[it.id]?.status == TaskStatus.DONE }
         val allPaper = paperTasks.all {
             val p = state.tasks[it.id]
-            p?.paperChecked == true || p?.status == TaskStatus.SKIPPED || p?.status == TaskStatus.EXPIRED
+            p?.paperChecked == true || p?.confirmedAway == true
         }
         return StudyGate(
             done = done,
-            total = studyTasks.size,
-            allDone = studyTasks.isNotEmpty() && done == studyTasks.size,
+            total = goal,
+            allDone = done >= goal,
             allPaperChecked = allPaper,
         )
     }
 
     fun isTaskLocked(task: TaskDef, state: AppState, date: LocalDate): Boolean {
         if (!task.isRewardLocked) return false
-        if (state.examEveMode || !date.isBefore(Seed.EXAM_WEEK_START)) return false
+        if (state.examEveMode || date in Seed.EXAM_WEEK_START..Seed.MID_YEAR_EXAM_DATE) return false
         if (state.cyberManualUnlockDate == date.toString()) return false
         return !studyGate(state, date).unlocked
     }
@@ -345,13 +441,20 @@ object StateEngine {
         if (alarmShift == null || alarmShift.minutesEarlier <= 0 || task.isFixedTime) {
             return task.startMin to task.endMin
         }
-        val fromIdx = tasks.indexOfFirst { it.id == alarmShift.fromTaskId }
-        val taskIdx = tasks.indexOfFirst { it.id == task.id }
+        // A lighter tier may hide the station that originally moved the queue.
+        // Its chronological position still matters for the remaining alarms.
+        val sequence = when {
+            tasks.any { it.id == alarmShift.fromTaskId } -> tasks
+            Seed.WORKDAY_TASKS.any { it.id == alarmShift.fromTaskId } -> Seed.WORKDAY_TASKS
+            else -> Seed.WEEKEND_TASKS
+        }
+        val fromIdx = sequence.indexOfFirst { it.id == alarmShift.fromTaskId }
+        val taskIdx = sequence.indexOfFirst { it.id == task.id }
         if (fromIdx == -1 || taskIdx < fromIdx) {
             return task.startMin to task.endMin
         }
         for (idx in fromIdx..taskIdx) {
-            if (tasks[idx].isFixedTime) return task.startMin to task.endMin
+            if (sequence[idx].isFixedTime) return task.startMin to task.endMin
         }
         val shift = alarmShift.minutesEarlier
         return (task.startMin - shift).coerceAtLeast(0) to (task.endMin - shift).coerceAtLeast(1)
@@ -367,20 +470,10 @@ object StateEngine {
 
         val prevDate = runCatching { LocalDate.parse(state.lastActiveDate) }
             .getOrElse { today.minusDays(1) }
-        val daysPassed = java.time.temporal.ChronoUnit.DAYS.between(prevDate, today).toInt().coerceIn(1, 60)
-
-        val prevTasks = todayTasks(state, prevDate)
-        val doneCount = prevTasks.count { state.tasks[it.id]?.status == TaskStatus.DONE }
-        val totalCount = prevTasks.size.coerceAtLeast(1)
-        val rate = ((doneCount * 100.0) / totalCount).toInt().coerceIn(0, 100)
-        val record = DayRecord(
-            date = state.lastActiveDate,
-            doneCount = doneCount,
-            totalCount = prevTasks.size,
-            ratePercent = rate,
-            bonusMinutes = state.bonusMinutesToday,
-        )
-        val nextHistory = (state.history + record).takeLast(120)
+        // A backwards correction is not another successful day or a reason to clear today's work.
+        if (today < prevDate) return state
+        val daysPassed = java.time.temporal.ChronoUnit.DAYS.between(prevDate, today).coerceIn(1L, 60L).toInt()
+        val nextHistory = StudyHistory.archive(state, prevDate, today)
 
         // Automatic daily achievement for every Calm-Mind pillar where Relapse was NOT pressed!
         val count = Seed.STREAK_PILLARS.size
@@ -404,7 +497,7 @@ object StateEngine {
         } else {
             state.streak.current + daysPassed
         }
-        val autoStreakXp = if (!anyRelapsePrevDay) 40 else 0
+        val autoStreakXp = 40 * (daysPassed - if (anyRelapsePrevDay) 1 else 0)
         val nextStreak = state.streak.copy(
             current = nextOverallStreak,
             best = maxOf(state.streak.best, nextOverallStreak),
@@ -414,6 +507,8 @@ object StateEngine {
             pillarBest = nextPillarBest,
             relapsedToday = List(count) { false },
             resetNotice = anyRelapsePrevDay,
+            beforeRelapse = null,
+            beforeRelapseOverall = null,
         )
 
         val startOfTodayMs = today.atStartOfDay(NetworkClock.BAGHDAD_ZONE).toInstant().toEpochMilli()
@@ -438,6 +533,7 @@ object StateEngine {
             earlyFinish = null,
             alarmShift = null,
             lastSkippedTaskId = null,
+            skipCheckpoint = null,
             history = nextHistory,
             streak = nextStreak,
             snoozes = keepSnoozes,
@@ -446,124 +542,89 @@ object StateEngine {
         )
     }
 
-    /**
-     * Synchronizes today's single-task flow against the internet-synced clock:
-     * 1. Auto-expires any finished active timer and transitions to the next task.
-     * 2. Auto-expires past scheduled windows so old morning tasks NEVER pile up.
-     * 3. Auto-attaches a live window timer to the currently scheduled task if none is active.
-     */
+    private fun reviewSubject(state: AppState, date: LocalDate, task: TaskDef): String? =
+        if (task.category == TaskCategory.STUDY && state.examPeriodMode) nextUpcomingExam(state, date)?.subject else null
+
+    /** A clock proves only that a window elapsed. Never advance into a future rest gap. */
     fun syncWithClock(rawState: AppState, now: LocalDateTime): SyncOutcome {
         val date = now.toLocalDate()
-        var s = rolloverIfNeeded(rawState, date)
-        val tasks = todayTasks(s, date, TimeFormat.minOfDay(now))
+        val s = rolloverIfNeeded(rawState, date)
+        if (s.lastActiveDate != date.toString()) return SyncOutcome(s)
         val nowMs = TimeFormat.toEpochMs(now)
         val nowMin = TimeFormat.minOfDay(now)
+        val tasks = todayTasks(s, date, nowMin)
+        val updated = s.tasks.toMutableMap()
+        var timer = s.activeTimer?.let { advancePomodoroIfNeeded(it, nowMs) }
+        var expired: TaskDef? = null
+        var entered: TaskDef? = null
 
-        var expiredTask: TaskDef? = null
-        var enteredTask: TaskDef? = null
-        val updatedTasks = s.tasks.toMutableMap()
-        var activeTimer = s.activeTimer
-
-        // 1. Check active timer expiration / Pomodoro advancement
-        if (activeTimer != null) {
-            val activeDef = tasks.firstOrNull { it.id == activeTimer!!.taskId }
-            if (activeDef == null) {
-                activeTimer = null
-            } else {
-                activeTimer = advancePomodoroIfNeeded(activeTimer, nowMs)
-                if (activeTimer.pausedAtMs == null && nowMs >= activeTimer.blockEndMs) {
-                    val prev = updatedTasks[activeDef.id] ?: TaskProgress()
-                    if (!isResolved(prev.status)) {
-                        updatedTasks[activeDef.id] = prev.copy(status = TaskStatus.EXPIRED)
-                    }
-                    expiredTask = activeDef
-                    activeTimer = null
+        val active = tasks.firstOrNull { it.id == timer?.taskId }
+        if (active == null || isResolved(updated[active.id]?.status)) timer = null
+        if (active != null && timer != null) {
+            val running = timer
+            val activeProgress = updated[active.id] ?: TaskProgress(status = TaskStatus.ACTIVE)
+            if (activeProgress.reviewSubject == null) {
+                reviewSubject(s, date, active)?.let { subject ->
+                    updated[active.id] = activeProgress.copy(reviewSubject = subject)
                 }
+            }
+            // A forgotten pause must not take over the next station. School is fixed
+            // even if a previous timer was manually extended.
+            val interrupted = tasks.any { t ->
+                if (t.id == active.id || isResolved(updated[t.id]?.status)) return@any false
+                val (start, end) = effectiveTimes(t, tasks, s.alarmShift)
+                val startsAt = TimeFormat.toEpochMs(date.atStartOfDay().plusMinutes(start.toLong()))
+                (t.isFixedTime && nowMin in start until end) ||
+                    (running.pausedAtMs != null && startsAt > running.pausedAtMs && startsAt <= nowMs)
+            }
+            if (interrupted || (running.pausedAtMs == null && nowMs >= running.blockEndMs) ||
+                (running.pausedAtMs != null && nowMin >= DayReplanner.BEDTIME)) {
+                val prev = updated[active.id] ?: TaskProgress()
+                updated[active.id] = prev.copy(status = TaskStatus.EXPIRED,
+                    reviewSubject = prev.reviewSubject ?: reviewSubject(s, date, active))
+                expired = active
+                timer = null
             }
         }
 
-        // 2. Auto-expire any PENDING task whose scheduled end window has already passed
-        val activeId = activeTimer?.taskId
         for (t in tasks) {
-            if (t.id == activeId) continue
-            val prog = updatedTasks[t.id]
-            val status = prog?.status ?: TaskStatus.PENDING
-            if (status == TaskStatus.PENDING || status == TaskStatus.ACTIVE) {
-                val (_, effEnd) = effectiveTimes(t, tasks, s.alarmShift)
-                if (effEnd <= nowMin) {
-                    updatedTasks[t.id] = (prog ?: TaskProgress()).copy(status = TaskStatus.EXPIRED)
-                } else if (status == TaskStatus.ACTIVE) {
-                    updatedTasks[t.id] = (prog ?: TaskProgress()).copy(status = TaskStatus.PENDING)
-                }
+            val progress = updated[t.id] ?: TaskProgress()
+            if (t.id == timer?.taskId || isResolved(progress.status)) continue
+            val end = effectiveTimes(t, tasks, s.alarmShift).second
+            if (end <= nowMin) {
+                updated[t.id] = progress.copy(status = TaskStatus.EXPIRED,
+                    reviewSubject = progress.reviewSubject ?: reviewSubject(s, date, t))
+            } else if (progress.status == TaskStatus.ACTIVE) {
+                updated[t.id] = progress.copy(status = TaskStatus.PENDING)
             }
         }
 
-        // 3. If no active timer right now, auto-activate the task whose window covers `nowMin`
-        if (activeTimer == null) {
-            val tempState = s.copy(tasks = updatedTasks, activeTimer = null)
-            val currentWindowTask = tasks.firstOrNull { t ->
-                val status = updatedTasks[t.id]?.status ?: TaskStatus.PENDING
-                !isResolved(status) &&
-                    !isTaskLocked(t, tempState, date) &&
-                    effectiveTimes(t, tasks, s.alarmShift).let { (st, en) -> nowMin in st until en }
+        if (timer == null) {
+            val temp = s.copy(tasks = updated, activeTimer = null)
+            val available = scheduledTasks(temp, date, nowMin)
+            val window = available.firstOrNull { t ->
+                !isResolved(updated[t.id]?.status) && !isTaskLocked(t, temp, date) &&
+                    effectiveTimes(t, available, temp.alarmShift).let { (start, end) -> nowMin in start until end }
             }
-            if (currentWindowTask != null) {
-                val (effStart, effEnd) = effectiveTimes(currentWindowTask, tasks, s.alarmShift)
-                val startMs = TimeFormat.toEpochMs(date.atTime(effStart / 60, effStart % 60))
-                val endMs = TimeFormat.toEpochMs(date.atTime(effEnd / 60, effEnd % 60))
-                val safeEndMs = maxOf(endMs, nowMs + 60_000L)
-                val prev = updatedTasks[currentWindowTask.id] ?: TaskProgress()
-                updatedTasks[currentWindowTask.id] = prev.copy(
+            if (window != null) {
+                val (start, end) = effectiveTimes(window, available, temp.alarmShift)
+                val startMs = TimeFormat.toEpochMs(date.atStartOfDay().plusMinutes(start.toLong()))
+                val endMs = TimeFormat.toEpochMs(date.atStartOfDay().plusMinutes(end.toLong()))
+                val prev = updated[window.id] ?: TaskProgress()
+                updated[window.id] = prev.copy(
                     status = TaskStatus.ACTIVE,
-                    startedAtMs = prev.startedAtMs ?: startMs,
-                )
-                activeTimer = ActiveTimer(
-                    taskId = currentWindowTask.id,
                     startedAtMs = startMs,
-                    blockEndMs = safeEndMs,
-                    mode = TimerMode.BLOCK,
-                    pomoPhase = PomoPhase.WORK,
-                    pomoPhaseEndMs = minOf(safeEndMs, nowMs + POMO_WORK_MS),
-                    pomoCycle = 1,
-                    pausedAtMs = null,
+                    reviewSubject = prev.reviewSubject ?: reviewSubject(temp, date, window),
                 )
-                if (expiredTask != null && expiredTask.id != currentWindowTask.id) {
-                    enteredTask = currentWindowTask
-                }
-            } else if (expiredTask != null) {
-                // If user was running shifted ahead of schedule and that task expired, pick next pending!
-                val expIdx = tasks.indexOfFirst { it.id == expiredTask.id }
-                val nextPending = if (expIdx >= 0) {
-                    tasks.drop(expIdx + 1).firstOrNull { t ->
-                        val st = updatedTasks[t.id]?.status ?: TaskStatus.PENDING
-                        !isResolved(st)
-                    }
-                } else null
-                if (nextPending != null && !nextPending.isFixedTime && !isTaskLocked(nextPending, s.copy(tasks = updatedTasks), date)) {
-                    val endMs = nowMs + nextPending.durationMin * 60_000L
-                    val prev = updatedTasks[nextPending.id] ?: TaskProgress()
-                    updatedTasks[nextPending.id] = prev.copy(status = TaskStatus.ACTIVE, startedAtMs = nowMs)
-                    activeTimer = ActiveTimer(
-                        taskId = nextPending.id,
-                        startedAtMs = nowMs,
-                        blockEndMs = endMs,
-                        mode = TimerMode.BLOCK,
-                        pomoPhase = PomoPhase.WORK,
-                        pomoPhaseEndMs = minOf(endMs, nowMs + POMO_WORK_MS),
-                        pomoCycle = 1,
-                        pausedAtMs = null,
-                    )
-                    enteredTask = nextPending
-                }
+                timer = ActiveTimer(window.id, startMs, endMs, pomoPhaseEndMs = minOf(endMs, nowMs + POMO_WORK_MS))
+                entered = window
             }
         }
-
-        s = s.copy(
-            tasks = updatedTasks,
-            activeTimer = activeTimer,
-            earlyFinish = null,
+        return SyncOutcome(
+            s.copy(tasks = updated, activeTimer = timer, earlyFinish = null),
+            expiredTask = expired,
+            enteredTask = entered,
         )
-        return SyncOutcome(state = s, expiredTask = expiredTask, enteredTask = enteredTask)
     }
 
     fun startTask(
@@ -573,57 +634,80 @@ object StateEngine {
         shiftFollowingAlarms: Boolean,
     ): AppState {
         val date = now.toLocalDate()
-        val tasks = todayTasks(state, date, TimeFormat.minOfDay(now))
+        val nowMin = TimeFormat.minOfDay(now)
+        val tasks = scheduledTasks(state, date, nowMin)
         val task = tasks.firstOrNull { it.id == taskId } ?: return state
+        val prev = state.tasks[taskId] ?: TaskProgress()
+        if (isResolved(prev.status) || state.activeTimer?.taskId == taskId || nowMin >= DayReplanner.BEDTIME) return state
+        if (task.isFixedTime && nowMin !in task.startMin until task.endMin) return state
+        if (isTaskLocked(task, state, date)) return state
 
         val nowMs = TimeFormat.toEpochMs(now)
-        val nowMin = TimeFormat.minOfDay(now)
-        val updatedTasks = state.tasks.toMutableMap()
-        updatedTasks.entries.forEach { (id, prog) ->
-            if (prog.status == TaskStatus.ACTIVE && id != taskId) {
-                updatedTasks[id] = prog.copy(status = TaskStatus.PENDING)
-            }
+        val fixed = tasks.firstOrNull {
+            it.isFixedTime && it.endMin > nowMin && !isResolved(state.tasks[it.id]?.status)
         }
-        val prev = updatedTasks[taskId] ?: TaskProgress()
+        if (fixed != null && fixed.id != taskId && nowMin >= fixed.startMin) return state
+        val limit = when {
+            task.isFixedTime -> task.endMin
+            fixed != null -> fixed.startMin
+            else -> DayReplanner.BEDTIME
+        }
+        val blockEndMs = minOf(nowMs + task.durationMin * 60_000L,
+            TimeFormat.toEpochMs(date.atStartOfDay().plusMinutes(limit.toLong())))
+        val updatedTasks = state.tasks.mapValues { (_, prog) ->
+            if (prog.status == TaskStatus.ACTIVE) prog.copy(status = TaskStatus.PENDING) else prog
+        }.toMutableMap()
         updatedTasks[taskId] = prev.copy(
-            status = TaskStatus.ACTIVE,
-            startedAtMs = nowMs,
+            status = TaskStatus.ACTIVE, startedAtMs = nowMs,
+            reviewSubject = prev.reviewSubject ?: reviewSubject(state, date, task),
         )
-
-        val blockEndMs = nowMs + task.durationMin * 60_000L
-        val timer = ActiveTimer(
-            taskId = taskId,
-            startedAtMs = nowMs,
-            blockEndMs = blockEndMs,
-            mode = TimerMode.BLOCK,
-            pomoPhase = PomoPhase.WORK,
-            pomoPhaseEndMs = minOf(blockEndMs, nowMs + POMO_WORK_MS),
-            pomoCycle = 1,
-            pausedAtMs = null,
-        )
-
         val (effStart, _) = effectiveTimes(task, tasks, state.alarmShift)
-        val nextShift = if (shiftFollowingAlarms && !task.isFixedTime && nowMin < effStart) {
+        val shift = if (shiftFollowingAlarms && !task.isFixedTime && nowMin < effStart) {
             AlarmShift(fromTaskId = taskId, minutesEarlier = (task.startMin - nowMin).coerceAtLeast(0))
-        } else {
-            state.alarmShift
-        }
-
-        val nextCyberUnlock = if (task.isRewardLocked) date.toString() else state.cyberManualUnlockDate
-
+        } else state.alarmShift
         return state.copy(
             tasks = updatedTasks,
-            activeTimer = timer,
+            activeTimer = ActiveTimer(taskId, nowMs, blockEndMs, pomoPhaseEndMs = minOf(blockEndMs, nowMs + POMO_WORK_MS)),
             earlyFinish = null,
-            alarmShift = nextShift,
-            cyberManualUnlockDate = nextCyberUnlock,
+            alarmShift = shift,
+            lastSkippedTaskId = null,
+            skipCheckpoint = null,
         )
+    }
+
+    /** Extensions and pauses can spend buffer time, never the next station or sleep. */
+    internal fun timerDeadline(state: AppState, timer: ActiveTimer): Long {
+        val start = TimeFormat.fromEpochMs(timer.startedAtMs)
+        val date = start.toLocalDate()
+        val minute = TimeFormat.minOfDay(start)
+        val tasks = scheduledTasks(state, date, minute)
+        val active = tasks.firstOrNull { it.id == timer.taskId }
+        val limit = if (active?.isFixedTime == true) active.endMin else {
+            tasks.asSequence()
+                .filter { it.id != timer.taskId && !isResolved(state.tasks[it.id]?.status) }
+                .map { effectiveTimes(it, tasks, state.alarmShift).first }
+                .filter { it > minute }
+                .minOrNull()?.coerceAtMost(DayReplanner.BEDTIME) ?: DayReplanner.BEDTIME
+        }
+        return TimeFormat.toEpochMs(date.atStartOfDay().plusMinutes(limit.toLong()))
+    }
+
+    /** A delayed tap must not act on a replacement timer or steal an expired block from the history. */
+    fun acceptsTimerAction(state: AppState, shown: ActiveTimer, now: LocalDateTime): Boolean {
+        if (state.activeTimer != shown || state.lastActiveDate != now.toLocalDate().toString()) return false
+        val ms = TimeFormat.toEpochMs(now)
+        if (ms < shown.startedAtMs) return false
+        if (shown.pausedAtMs == null) return ms < shown.blockEndMs
+        // An intentional pause may survive the old end, but never the next station or sleep.
+        return ms >= shown.pausedAtMs && syncWithClock(state, now).state.activeTimer == shown
     }
 
     fun extendActiveTimer(state: AppState, extraMinutes: Int = 10): AppState {
         val timer = state.activeTimer ?: return state
+        if (extraMinutes <= 0) return state
         val deltaMs = extraMinutes * 60_000L
         val newBlockEnd = timer.blockEndMs + deltaMs
+        if (newBlockEnd > timerDeadline(state, timer)) return state
         val newPhaseEnd = when (timer.mode) {
             TimerMode.BLOCK, TimerMode.MICRO_15 -> newBlockEnd
             TimerMode.POMODORO -> if (timer.pomoPhaseEndMs >= timer.blockEndMs) {
@@ -642,13 +726,23 @@ object StateEngine {
 
     fun togglePauseTimer(state: AppState, nowMs: Long): AppState {
         val timer = state.activeTimer ?: return state
+        val now = TimeFormat.fromEpochMs(nowMs)
+        val deadline = timerDeadline(state, timer)
+        if (nowMs >= deadline || (timer.pausedAtMs == null && nowMs >= timer.blockEndMs)) {
+            return syncWithClock(state, now).state
+        }
+        if (timer.pausedAtMs == null && templateTasks(state, now.toLocalDate()).any {
+                it.id == timer.taskId && it.isFixedTime
+            }) return state
         val nextTimer = if (timer.pausedAtMs == null) {
             timer.copy(pausedAtMs = nowMs)
         } else {
             val pausedDuration = (nowMs - timer.pausedAtMs).coerceAtLeast(0L)
             timer.copy(
-                blockEndMs = timer.blockEndMs + pausedDuration,
-                pomoPhaseEndMs = timer.pomoPhaseEndMs + pausedDuration,
+                startedAtMs = timer.startedAtMs + pausedDuration,
+                blockEndMs = minOf(deadline, timer.blockEndMs + pausedDuration),
+                pomoPhaseEndMs = minOf(deadline, timer.pomoPhaseEndMs + pausedDuration),
+                fullBlockEndMs = timer.fullBlockEndMs?.let { minOf(deadline, it + pausedDuration) },
                 pausedAtMs = null,
             )
         }
@@ -657,16 +751,24 @@ object StateEngine {
 
     fun setTimerMode(state: AppState, mode: TimerMode, nowMs: Long): AppState {
         val timer = state.activeTimer ?: return state
+        if (timer.mode == mode) return state
         val effectiveNow = timer.pausedAtMs ?: nowMs
         val nowDt = TimeFormat.fromEpochMs(nowMs)
-        val taskDurMs = (todayTasks(state, nowDt.toLocalDate(), TimeFormat.minOfDay(nowDt))
-            .firstOrNull { it.id == timer.taskId }?.durationMin ?: 60) * 60_000L
-        val origStartMs = state.tasks[timer.taskId]?.startedAtMs ?: timer.startedAtMs
+        val task = todayTasks(state, nowDt.toLocalDate(), TimeFormat.minOfDay(nowDt))
+            .firstOrNull { it.id == timer.taskId && it.category == TaskCategory.STUDY } ?: return state
+        val deadline = timerDeadline(state, timer)
+        if (effectiveNow >= timer.blockEndMs || nowMs >= deadline) return syncWithClock(state, nowDt).state
+        val origStartMs = if (timer.mode == TimerMode.MICRO_15)
+            state.tasks[timer.taskId]?.startedAtMs ?: timer.startedAtMs else timer.startedAtMs
+        val restoredEnd = if (timer.mode == TimerMode.MICRO_15) {
+            val original = timer.fullBlockEndMs ?: (origStartMs + task.durationMin * 60_000L)
+            minOf(deadline, maxOf(original, timer.blockEndMs))
+        } else timer.blockEndMs
         val nextTimer = when (mode) {
             TimerMode.POMODORO -> {
-                val restoredEnd = maxOf(origStartMs + taskDurMs, effectiveNow + POMO_WORK_MS)
                 timer.copy(
                     mode = TimerMode.POMODORO,
+                    fullBlockEndMs = null,
                     startedAtMs = origStartMs,
                     blockEndMs = restoredEnd,
                     pomoPhase = PomoPhase.WORK,
@@ -676,18 +778,19 @@ object StateEngine {
             }
             TimerMode.MICRO_15 -> {
                 // 15-Minute Micro-Ignition: lowers resistance to starting to almost zero!
-                val microEnd = effectiveNow + MICRO_15_MS
+                val microEnd = minOf(deadline, effectiveNow + MICRO_15_MS)
                 timer.copy(
                     mode = TimerMode.MICRO_15,
+                    fullBlockEndMs = timer.blockEndMs,
                     startedAtMs = effectiveNow,
                     blockEndMs = microEnd,
                     pomoPhaseEndMs = microEnd,
                 )
             }
             TimerMode.BLOCK -> {
-                val restoredEnd = maxOf(origStartMs + taskDurMs, effectiveNow + 15L * 60_000L)
                 timer.copy(
                     mode = TimerMode.BLOCK,
+                    fullBlockEndMs = null,
                     startedAtMs = origStartMs,
                     blockEndMs = restoredEnd,
                     pomoPhaseEndMs = restoredEnd,
@@ -697,61 +800,8 @@ object StateEngine {
         return state.copy(activeTimer = nextTimer)
     }
 
-    /**
-     * Cal Newport Adaptive Re-Blocking («أعد ترتيب يومي من الآن»):
-     * Wipes away all past missed blocks guilt-free, adapts day tier to remaining hours,
-     * and immediately launches the most important next Study Capsule right NOW!
-     */
-    fun reblockFromNow(state: AppState, now: LocalDateTime): AppState {
-        val date = now.toLocalDate()
-        val nowMin = TimeFormat.minOfDay(now)
-        val minutesUntilSleep = (21 * 60 + 30) - nowMin
-        val recommendedTier = when {
-            minutesUntilSleep < 180 -> DayTier.TIER_C // < 3h left -> 1 crisp 45m survival block
-            nowMin >= 11 * 60 -> DayTier.TIER_B       // Midday/afternoon -> realistic 2-block rescue
-            else -> DayTier.TIER_A
-        }
-
-        var nextState = state.copy(
-            dayTier = recommendedTier,
-            activeTimer = null,
-            alarmShift = null,
-            earlyFinish = null,
-        )
-        val tasks = todayTasks(nextState, date, TimeFormat.minOfDay(now))
-        val updatedTasks = nextState.tasks.toMutableMap()
-
-        // Mark everything whose nominal start already passed (and isn't DONE) as cleanly skipped/cleared
-        // EXCEPT pick the very next undone STUDY block (or next available task) to start right NOW!
-        val nextTarget = tasks.firstOrNull { t ->
-            val st = updatedTasks[t.id]?.status
-            st != TaskStatus.DONE && t.category == TaskCategory.STUDY
-        } ?: tasks.firstOrNull { t ->
-            updatedTasks[t.id]?.status != TaskStatus.DONE && !t.isFixedTime
-        }
-
-        if (nextTarget != null) {
-            val targetIdx = tasks.indexOfFirst { it.id == nextTarget.id }
-            for (i in 0 until targetIdx) {
-                val id = tasks[i].id
-                val prev = updatedTasks[id] ?: TaskProgress()
-                if (prev.status != TaskStatus.DONE) {
-                    updatedTasks[id] = prev.copy(status = TaskStatus.EXPIRED)
-                }
-            }
-            // Reset target and subsequent undone tasks to PENDING so the remainder flows cleanly
-            for (i in targetIdx until tasks.size) {
-                val id = tasks[i].id
-                val prev = updatedTasks[id]
-                if (prev != null && prev.status != TaskStatus.DONE) {
-                    updatedTasks[id] = prev.copy(status = TaskStatus.PENDING)
-                }
-            }
-            nextState = nextState.copy(tasks = updatedTasks)
-            nextState = startTask(nextState, nextTarget.id, now, shiftFollowingAlarms = true)
-        }
-        return nextState
-    }
+    fun reblockFromNow(state: AppState, now: LocalDateTime): AppState =
+        DayReplanner.replan(state, now)
 
     fun advancePomodoroIfNeeded(timer: ActiveTimer, nowMs: Long): ActiveTimer {
         if (timer.mode != TimerMode.POMODORO || timer.pausedAtMs != null) return timer
@@ -778,8 +828,8 @@ object StateEngine {
     }
 
     /**
-     * Completes a task (awarding XP + saved minutes) and IMMEDIATELY transitions
-     * the stage to the next pending task so the student stays in effortless flow.
+     * Only an explicit finish earns XP. The preferred transition policy also
+     * applies to quick actions from notifications.
      */
     fun completeAndAdvance(
         state: AppState,
@@ -794,6 +844,10 @@ object StateEngine {
         val task = tasks[idx]
 
         val prev = state.tasks[taskId] ?: TaskProgress()
+        if (prev.status != TaskStatus.ACTIVE || state.activeTimer?.taskId != taskId ||
+            !acceptsTimerAction(state, state.activeTimer, now)) {
+            return CompleteOutcome(state, CompleteResult.NOT_FOUND)
+        }
         val paperOk = prev.paperChecked || forceConfirmPaper
         if (task.requiresPaperCheck && !paperOk) {
             return CompleteOutcome(state, CompleteResult.NEEDS_PAPER)
@@ -802,41 +856,35 @@ object StateEngine {
         val nowMs = TimeFormat.toEpochMs(now)
         val nowMin = TimeFormat.minOfDay(now)
         val timer = state.activeTimer
-        val savedMin = if (timer != null && timer.taskId == taskId) {
-            val refMs = timer.pausedAtMs ?: nowMs
-            floor((timer.blockEndMs - refMs) / 60_000.0).toInt().coerceIn(0, task.durationMin)
-        } else {
-            val (_, effEnd) = effectiveTimes(task, tasks, state.alarmShift)
-            (effEnd - nowMin).coerceIn(0, task.durationMin)
-        }
+        val refMs = timer.pausedAtMs ?: nowMs
+        val savedMin = floor((timer.blockEndMs - refMs) / 60_000.0).toInt().coerceIn(0, task.durationMin)
 
-        val xpGained = xpForTask(task, savedMin)
+        val xpGained = xpForTask(task)
         val updatedTasks = state.tasks.toMutableMap()
         updatedTasks[taskId] = prev.copy(
             status = TaskStatus.DONE,
             paperChecked = paperOk,
             completedAtMs = nowMs,
             savedMin = savedMin,
+            goalAtCompletion = if (task.category == TaskCategory.STUDY)
+                targetStudyGoalForTier(resolveEffectiveTier(state, date, nowMin)) else null,
         )
 
         var nextState = state.copy(
             tasks = updatedTasks,
-            activeTimer = if (timer?.taskId == taskId) null else timer,
+            activeTimer = null,
             bonusMinutesToday = state.bonusMinutesToday + savedMin,
             focusXp = state.focusXp + xpGained,
             focusXpToday = state.focusXpToday + xpGained,
             earlyFinish = null,
             lastSkippedTaskId = null,
+            skipCheckpoint = null,
         )
 
-        val nextPending = tasks.drop(idx + 1).firstOrNull {
-            !isResolved(updatedTasks[it.id]?.status)
-        }
-        if (nextPending != null && !nextPending.isFixedTime && !isTaskLocked(nextPending, nextState, date)) {
-            nextState = startTask(nextState, nextPending.id, now, shiftFollowingAlarms = true)
-        }
+        val nextPending = followingTask(nextState, now, tasks, idx)
+        nextState = afterExplicitAction(nextState, nextPending, now)
 
-        val examIsolated = isExamPeriodActive(state, date)
+        val examIsolated = prev.reviewSubject != null || isExamPeriodActive(state, date)
         return CompleteOutcome(
             state = nextState,
             result = CompleteResult.OK,
@@ -847,9 +895,20 @@ object StateEngine {
         )
     }
 
+    private fun afterExplicitAction(state: AppState, next: TaskDef?, now: LocalDateTime): AppState {
+        // A slot already in progress can still start with its true deadline.
+        if (state.keepScheduledBreaks) return syncWithClock(state, now).state
+        if (next == null || next.isFixedTime || isTaskLocked(next, state, now.toLocalDate())) return state
+        return startTask(state, next.id, now, shiftFollowingAlarms = true)
+    }
+
+    private fun followingTask(state: AppState, now: LocalDateTime, previous: List<TaskDef>, index: Int): TaskDef? {
+        val eligible = scheduledTasks(state, now.toLocalDate(), TimeFormat.minOfDay(now)).map { it.id }.toSet()
+        return previous.drop(index + 1).firstOrNull { it.id in eligible && !isResolved(state.tasks[it.id]?.status) }
+    }
+
     /**
-     * Intentionally ignores/cancels a task for today (zero guilt) and IMMEDIATELY
-     * advances the stage to the next pending task.
+     * A deliberate skip is separate from an elapsed, unrecorded window.
      */
     fun skipAndAdvance(state: AppState, taskId: String, now: LocalDateTime): SkipOutcome {
         val date = now.toLocalDate()
@@ -860,6 +919,17 @@ object StateEngine {
 
         val updatedTasks = state.tasks.toMutableMap()
         val prev = updatedTasks[taskId] ?: TaskProgress()
+        if (isResolved(prev.status) || state.lastActiveDate != date.toString()) return SkipOutcome(state)
+        val timer = state.activeTimer
+        if (timer != null) {
+            if (timer.taskId != taskId || !acceptsTimerAction(state, timer, now)) return SkipOutcome(state)
+        } else {
+            // The waiting screen can skip only the visible, still available station.
+            val minute = TimeFormat.minOfDay(now)
+            val available = scheduledTasks(state, date, minute)
+            val first = available.firstOrNull { !isResolved(state.tasks[it.id]?.status) }
+            if (first?.id != taskId || minute >= effectiveTimes(first, available, state.alarmShift).second) return SkipOutcome(state)
+        }
         updatedTasks[taskId] = prev.copy(status = TaskStatus.SKIPPED)
 
         var nextState = state.copy(
@@ -869,40 +939,64 @@ object StateEngine {
             lastSkippedTaskId = taskId,
         )
 
-        val nextPending = tasks.drop(idx + 1).firstOrNull {
-            !isResolved(updatedTasks[it.id]?.status)
-        }
-        if (nextPending != null && !nextPending.isFixedTime && !isTaskLocked(nextPending, nextState, date)) {
-            nextState = startTask(nextState, nextPending.id, now, shiftFollowingAlarms = true)
-        }
+        val nextPending = followingTask(nextState, now, tasks, idx)
+        nextState = afterExplicitAction(nextState, nextPending, now)
 
+        val launched = nextState.activeTimer?.taskId
         return SkipOutcome(
-            state = nextState,
+            state = nextState.copy(
+                lastSkippedTaskId = taskId,
+                skipCheckpoint = SkipCheckpoint(
+                    target = state.tasks[taskId], timer = state.activeTimer, shift = state.alarmShift,
+                    nextId = launched, nextProgress = launched?.let { state.tasks[it] },
+                    launchedTimer = nextState.activeTimer, launchedProgress = launched?.let { nextState.tasks[it] },
+                ),
+            ),
             skippedTitle = task.title,
             nextTaskTitle = nextPending?.title,
         )
     }
 
+    /** Do not undo over a different station, changed timer or subsequently linked lecture. */
+    fun canUndoLastSkip(state: AppState): Boolean {
+        val id = state.lastSkippedTaskId ?: return false
+        val checkpoint = state.skipCheckpoint ?: return false
+        if (state.tasks[id]?.status != TaskStatus.SKIPPED || state.activeTimer?.taskId != checkpoint.nextId) return false
+        return checkpoint.nextId == null || (checkpoint.launchedTimer == state.activeTimer &&
+            checkpoint.launchedProgress == state.tasks[checkpoint.nextId])
+    }
+
     fun undoLastSkip(state: AppState, now: LocalDateTime): AppState {
-        val skippedId = state.lastSkippedTaskId ?: return state
-        val updatedTasks = state.tasks.toMutableMap()
-        val prev = updatedTasks[skippedId] ?: TaskProgress()
-        updatedTasks[skippedId] = prev.copy(status = TaskStatus.PENDING)
-        val restored = state.copy(tasks = updatedTasks, lastSkippedTaskId = null)
-        return startTask(restored, skippedId, now, shiftFollowingAlarms = false)
+        if (!canUndoLastSkip(state) || state.lastActiveDate != now.toLocalDate().toString()) return state
+        val id = state.lastSkippedTaskId ?: return state
+        val checkpoint = state.skipCheckpoint ?: return state
+        val tasks = state.tasks.toMutableMap()
+        fun restore(key: String, progress: TaskProgress?) {
+            if (progress == null) tasks.remove(key) else tasks[key] = progress
+        }
+        restore(id, checkpoint.target)
+        checkpoint.nextId?.let { restore(it, checkpoint.nextProgress) }
+        return syncWithClock(state.copy(
+            tasks = tasks, lastSkippedTaskId = null, skipCheckpoint = null,
+            activeTimer = checkpoint.timer, alarmShift = checkpoint.shift,
+        ), now).state
     }
 
     fun assignLectureToStudyBlock(
         state: AppState,
         lectureId: String,
         today: LocalDate,
+        nowMin: Int = TimeFormat.minOfDay(NetworkClock.nowDateTime()),
     ): Pair<AppState, TaskDef?> {
-        val studyBlocks = todayTasks(state, today).filter { it.category == TaskCategory.STUDY }
+        if (isExamPeriodActive(state, today)) return state to null
+        val studyBlocks = scheduledTasks(state, today, nowMin).filter {
+            it.category == TaskCategory.STUDY && state.tasks[it.id]?.reviewSubject == null
+        }
         if (studyBlocks.isEmpty()) return state to null
 
         val target = studyBlocks.firstOrNull { state.tasks[it.id]?.status == TaskStatus.ACTIVE }
             ?: studyBlocks.firstOrNull { !isResolved(state.tasks[it.id]?.status) }
-            ?: studyBlocks.last()
+            ?: return state to null
 
         val updatedTasks = state.tasks.toMutableMap()
         val prev = updatedTasks[target.id] ?: TaskProgress()
@@ -915,7 +1009,7 @@ object StateEngine {
      */
     fun resolveStage(state: AppState, now: LocalDateTime): StageState {
         val date = now.toLocalDate()
-        val tasks = todayTasks(state, date, TimeFormat.minOfDay(now))
+        val tasks = scheduledTasks(state, date, TimeFormat.minOfDay(now))
         val nowMin = TimeFormat.minOfDay(now)
         val gate = studyGate(state, date, nowMin)
 
@@ -935,23 +1029,7 @@ object StateEngine {
             }
         }
 
-        // 1.5. Check if today's Study Goal for the active behavioral tier is ALREADY achieved!
-        val effTier = resolveEffectiveTier(state, date, nowMin)
-        val tierStudyGoal = targetStudyGoalForTier(effTier)
-        val doneStudyCount = tasks.count { it.category == TaskCategory.STUDY && state.tasks[it.id]?.status == TaskStatus.DONE }
-        if (effTier == DayTier.TIER_C && doneStudyCount >= tierStudyGoal && state.activeTimer == null) {
-            val doneCount = tasks.count { state.tasks[it.id]?.status == TaskStatus.DONE }
-            val skippedCount = tasks.count { state.tasks[it.id]?.status == TaskStatus.SKIPPED }
-            val tomorrowDawnMs = nextDayDawnEpochMs(date)
-            return StageState.DayFinished(
-                doneCount = doneCount,
-                skippedCount = skippedCount,
-                totalCount = doneCount,
-                xpToday = state.focusXpToday,
-                savedMinutes = state.bonusMinutesToday,
-                dawnEpochMs = tomorrowDawnMs,
-            )
-        }
+        // Goal filtering is shared with alarm scheduling. A fixed school slot is always retained.
 
         // 2. Find the next unresolved task
         val nextIdx = tasks.indexOfFirst { !isResolved(state.tasks[it.id]?.status) }
@@ -996,8 +1074,10 @@ object StateEngine {
     }
 
     fun toggleLectureDone(state: AppState, lectureId: String, done: Boolean): AppState {
+        if (Seed.findLecture(lectureId) == null) return state
         val next = state.curriculum.toMutableMap()
-        next[lectureId] = LectureProgress(done = done, confirmed = done)
+        val prior = next[lectureId] ?: LectureProgress()
+        next[lectureId] = prior.copy(done = done, confirmed = done)
         return state.copy(curriculum = next)
     }
 
@@ -1076,6 +1156,7 @@ object StateEngine {
 
     fun relapsePillar(state: AppState, index: Int): AppState {
         val count = Seed.STREAK_PILLARS.size
+        if (index !in 0 until count || state.streak.relapsedToday.getOrNull(index) == true) return state
         val streaks = MutableList(count) { i -> state.streak.pillarStreaks.getOrElse(i) { 0 } }
         val relapsed = MutableList(count) { i -> state.streak.relapsedToday.getOrElse(i) { false } }
         if (index in 0 until count) {
@@ -1085,6 +1166,8 @@ object StateEngine {
         return state.copy(
             streak = state.streak.copy(
                 current = 0,
+                beforeRelapse = state.streak.beforeRelapse ?: state.streak.pillarStreaks,
+                beforeRelapseOverall = state.streak.beforeRelapseOverall ?: state.streak.current,
                 pillarStreaks = streaks,
                 relapsedToday = relapsed,
                 resetNotice = true,
@@ -1093,17 +1176,20 @@ object StateEngine {
     }
 
     fun undoRelapsePillar(state: AppState, index: Int): AppState {
-        val count = Seed.STREAK_PILLARS.size
-        val relapsed = MutableList(count) { i -> state.streak.relapsedToday.getOrElse(i) { false } }
-        if (index in 0 until count) {
-            relapsed[index] = false
-        }
-        return state.copy(
-            streak = state.streak.copy(
-                relapsedToday = relapsed,
-                resetNotice = relapsed.any { it },
-            ),
-        )
+        val streak = state.streak
+        if (streak.relapsedToday.getOrNull(index) != true) return state
+        val relapsed = streak.relapsedToday.mapIndexed { i, value -> i != index && value }
+        val any = relapsed.any { it }
+        return state.copy(streak = streak.copy(
+            pillarStreaks = streak.pillarStreaks.mapIndexed { i, n ->
+                if (i == index) streak.beforeRelapse?.getOrNull(i) ?: n else n
+            },
+            current = if (any) 0 else streak.beforeRelapseOverall ?: streak.current,
+            beforeRelapse = streak.beforeRelapse.takeIf { any },
+            beforeRelapseOverall = streak.beforeRelapseOverall.takeIf { any },
+            relapsedToday = relapsed,
+            resetNotice = any,
+        ))
     }
 
     fun logReadingSession(state: AppState, minutes: Int, toPage: Int, today: LocalDate): AppState {
@@ -1155,7 +1241,8 @@ object StateEngine {
     }
 
     fun updateMonthExam(state: AppState, exam: MonthExam): AppState {
-        val list = state.monthExams.map { if (it.id == exam.id) exam else it }
+        val list = (state.monthExams.filterNot { it.id == exam.id } + exam)
+            .sortedBy { it.date ?: "9999-12-31" }
         return state.copy(monthExams = list)
     }
 }

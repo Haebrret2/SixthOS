@@ -39,7 +39,7 @@ object Seed {
             requiresPaperCheck = false,
             isFixedTime = true,
             isRewardLocked = false,
-            hint = "موعد ثابت؛ اضغط «إهمال» لتخطّيه فوراً في أيام الإجازة",
+            hint = "موعد ثابت. إذا كان اليوم عطلة، يمكنك تخطّي الدوام دون تسجيل غياب.",
         ),
         TaskDef(
             id = "w6",
@@ -359,47 +359,13 @@ object Seed {
         ),
     )
 
-    val WORKOUT_PLANS: List<WorkoutPlan> = listOf(
-        WorkoutPlan(
-            index = 0,
-            title = "تمرين علوي (Upper Body)",
-            exercises = listOf(
-                "ضغط عادي 4×أقصى عدد",
-                "ضغط ماسي 3×10",
-                "Pike Push-ups 3×8",
-                "Dips على كرسي 3×12",
-                "بلانك 3×45ث"
-            ),
-        ),
-        WorkoutPlan(
-            index = 1,
-            title = "تمرين سفلي (Lower Body)",
-            exercises = listOf(
-                "سكوات 4×20",
-                "لانجز 3×12 لكل رجل",
-                "Glute Bridge 3×15",
-                "رفع السمانة 4×20",
-                "Wall Sit 3×45ث"
-            ),
-        ),
-        WorkoutPlan(
-            index = 2,
-            title = "راحة واستشفاء نشط (Rest / Mobility)",
-            exercises = listOf(
-                "إطالة كاملة 15د",
-                "مشي خفيف 20د",
-                "تمارين مرونة الورك والكتف 15د"
-            ),
-        ),
-    )
-
     fun defaultMonthExams(): List<MonthExam> = listOf(
         MonthExam(
             id = "me_isl",
             date = "2026-12-08",
             dateLabel = "الثلاثاء 8 كانون الأول",
             subject = "التربية الإسلامية",
-            scope = "امتحان الشهر (بعد غد)",
+            scope = "امتحان الشهر",
             done = false,
         ),
         MonthExam(

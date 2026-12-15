@@ -23,6 +23,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sixthos.app.domain.TimeFormat
@@ -57,21 +58,14 @@ fun rememberMinuteClock(onResume: () -> Unit = {}): State<LocalDateTime> {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(syncStatus.lastSyncWallMs) {
-        val truncated = NetworkClock.nowDateTime().truncatedTo(ChronoUnit.MINUTES)
-        if (truncated != clockState.value) {
-            clockState.value = truncated
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        while (true) {
-            val nowMs = NetworkClock.nowMillis()
-            val delayToNextMinute = (60_000L - (nowMs % 60_000L)) + 60L
-            delay(delayToNextMinute)
-            val truncated = NetworkClock.nowDateTime().truncatedTo(ChronoUnit.MINUTES)
-            if (truncated != clockState.value) {
-                clockState.value = truncated
+    // The receiver owns background transitions. A network adjustment must also
+    // realign the next minute tick instead of reusing an old wall-clock delay.
+    LaunchedEffect(lifecycleOwner, syncStatus.lastSyncWallMs) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                val nowMs = NetworkClock.nowMillis()
+                clockState.value = TimeFormat.fromEpochMs(nowMs).truncatedTo(ChronoUnit.MINUTES)
+                delay(60_000L - (nowMs % 60_000L) + 60L)
             }
         }
     }
@@ -88,11 +82,14 @@ fun rememberTickerMs(
     periodMs: Long = 250L,
 ): State<Long> {
     val nowMs = remember { mutableLongStateOf(NetworkClock.nowMillis()) }
-    LaunchedEffect(enabled, periodMs) {
-        nowMs.longValue = NetworkClock.nowMillis()
-        while (enabled) {
-            delay(periodMs)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner, enabled, periodMs) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             nowMs.longValue = NetworkClock.nowMillis()
+            while (enabled) {
+                delay(periodMs)
+                nowMs.longValue = NetworkClock.nowMillis()
+            }
         }
     }
     return nowMs

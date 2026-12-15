@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.EventNote
@@ -39,7 +38,6 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
-import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -50,6 +48,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -66,7 +65,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sixthos.app.data.AppState
 import com.sixthos.app.data.LectureDef
@@ -74,6 +72,7 @@ import com.sixthos.app.data.MistakeItem
 import com.sixthos.app.data.MonthExam
 import com.sixthos.app.data.Seed
 import com.sixthos.app.data.SubjectDef
+import com.sixthos.app.domain.MistakeReview
 import com.sixthos.app.domain.TimeFormat
 import com.sixthos.app.ui.AppActions
 import com.sixthos.app.ui.components.AtmosphericBackdrop
@@ -92,6 +91,15 @@ import com.sixthos.app.ui.components.tactileClickable
 import com.sixthos.app.ui.theme.SixthPalette
 import com.sixthos.app.ui.theme.SixthType
 import java.time.LocalDateTime
+import android.app.DatePickerDialog
+import java.time.LocalDate
+import java.util.UUID
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.imePadding
+import com.sixthos.app.ui.components.SecondaryButton
+import com.sixthos.app.domain.CurriculumPlan
+import com.sixthos.app.domain.StateEngine
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -112,34 +120,19 @@ fun CurriculumScreen(
 
     var activeTab by rememberSaveable { mutableIntStateOf(0) }
     var expandedSubjectId by rememberSaveable { mutableStateOf<String?>(null) }
-    var examsExpanded by rememberSaveable { mutableStateOf(true) }
+    var examsExpanded by rememberSaveable { mutableStateOf(false) }
+    var showPastExams by rememberSaveable { mutableStateOf(false) }
     var pendingLectureConfirm by remember { mutableStateOf<Pair<SubjectDef, LectureDef>?>(null) }
     var editingExam by remember { mutableStateOf<MonthExam?>(null) }
 
     var mistakeSubjectFilter by rememberSaveable { mutableStateOf("all") }
     var onlyUnmastered by rememberSaveable { mutableStateOf(false) }
-    var showAddMistake by remember { mutableStateOf(false) }
+    var showAddMistake by rememberSaveable { mutableStateOf(false) }
+    var practiceCards by remember(today) { mutableStateOf<List<MistakeItem>?>(null) }
     var deletingMistake by remember { mutableStateOf<MistakeItem?>(null) }
 
     val metrics = remember(state.curriculum, state.arabicOptionalIncluded) {
-        var totalLecs = 0
-        var doneLecs = 0
-        var remainingVideoMin = 0
-        var remainingWeightedMin = 0.0
-        for (subj in Seed.SUBJECTS) {
-            for (lec in subj.lectures) {
-                if (subj.id == "ar" && lec.optional && !state.arabicOptionalIncluded) continue
-                totalLecs++
-                if (state.curriculum[lec.id]?.done == true) {
-                    doneLecs++
-                } else {
-                    remainingVideoMin += lec.minutes
-                    remainingWeightedMin += lec.minutes * subj.multiplier
-                }
-            }
-        }
-        val pct = if (totalLecs == 0) 0 else ((doneLecs * 100.0) / totalLecs).roundToInt()
-        CurriculumMetrics(doneLecs, totalLecs, pct, remainingVideoMin, remainingWeightedMin.roundToInt())
+        CurriculumPlan.metrics(state)
     }
 
     AtmosphericBackdrop(accent = SixthPalette.Blue) {
@@ -228,7 +221,7 @@ fun CurriculumScreen(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
-                                Text("الوقت الفعلي ${TimeFormat.formatMultiplier(1.8)}", style = SixthType.Micro)
+                                Text("وقت الدراسة التقديري", style = SixthType.Micro)
                                 Text(
                                     text = TimeFormat.formatHoursDecimal(metrics.remainingWeightedMin),
                                     style = SixthType.SectionTitle,
@@ -236,12 +229,14 @@ fun CurriculumScreen(
                                 )
                             }
                         }
+                        PlanCapacity(state, today, metrics.remainingWeightedMin)
                     }
                 }
 
-                // Compact Collapsible Month-2 Exams Strip
+                // Keep previous exams accessible without pushing the subjects below the fold.
                 item(key = "month_exams") {
-                    val pendingExams = state.monthExams.count { !it.done }
+                    val (upcoming, past) = state.monthExams.partition { !it.done && (it.date == null || it.date >= today.toString()) }
+                    val nextExam = StateEngine.nextUpcomingExam(state, today)
                     Level1Card(
                         contentPadding = PaddingValues(16.dp),
                         modifier = Modifier.animateContentSize(spring(dampingRatio = 0.8f, stiffness = 380f)),
@@ -258,9 +253,9 @@ fun CurriculumScreen(
                         ) {
                             SquircleIconBadge(icon = Icons.AutoMirrored.Rounded.EventNote, accent = SixthPalette.Amber, size = 34.dp, iconSize = 18.dp)
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("امتحانات الشهر الثاني", style = SixthType.CardTitle)
+                                Text("امتحاناتي", style = SixthType.CardTitle)
                                 Text(
-                                    text = if (pendingExams == 0) "أتممت جميع الامتحانات" else "متبقٍ $pendingExams امتحانات",
+                                    text = if (nextExam == null) "أضف موعداً للمراجعة" else "القادم · ${nextExam.subject} · ${nextExam.dateLabel}",
                                     style = SixthType.Micro,
                                 )
                             }
@@ -273,7 +268,25 @@ fun CurriculumScreen(
                         if (examsExpanded) {
                             Spacer(Modifier.height(12.dp))
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                for (exam in state.monthExams) {
+                                SecondaryButton(
+                                    text = "إضافة امتحان", icon = Icons.Rounded.Add,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onClick = {
+                                        editingExam = MonthExam(
+                                            id = UUID.randomUUID().toString(), date = today.toString(),
+                                            dateLabel = TimeFormat.formatArabicDate(today), subject = "",
+                                        )
+                                    },
+                                )
+                                if (past.isNotEmpty()) {
+                                    TextButton(onClick = { showPastExams = !showPastExams }) {
+                                        Text(if (showPastExams) "إخفاء السابقة" else "الامتحانات السابقة (${past.size})",
+                                            style = SixthType.Meta, color = SixthPalette.Cyan)
+                                    }
+                                }
+                                val exams = upcoming.sortedBy { it.date ?: "9999-12-31" } +
+                                    if (showPastExams) past.sortedByDescending { it.date } else emptyList()
+                                for (exam in exams) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -321,7 +334,7 @@ fun CurriculumScreen(
                     }
                     val doneCount = visibleLecs.count { state.curriculum[it.id]?.done == true }
                     val progressFrac = if (visibleLecs.isEmpty()) 0f else doneCount.toFloat() / visibleLecs.size.toFloat()
-                    val remVideo = visibleLecs.filter { state.curriculum[it.id]?.done != true }.sumOf { it.minutes }
+                    val remVideo = visibleLecs.sumOf { CurriculumPlan.remaining(state, it) }
                     val remActual = (remVideo * subject.multiplier).roundToInt()
                     val firstUndone = visibleLecs.firstOrNull { state.curriculum[it.id]?.done != true }
                     val isExpanded = expandedSubjectId == subject.id
@@ -350,7 +363,7 @@ fun CurriculumScreen(
                                 ) {
                                     Text(subject.name, style = SixthType.CardTitle)
                                     Text(
-                                        text = "$doneCount / ${visibleLecs.size}",
+                                        text = TimeFormat.bidiLtr("$doneCount / ${visibleLecs.size}"),
                                         style = SixthType.Micro,
                                         color = if (doneCount == visibleLecs.size) SixthPalette.Emerald else SixthPalette.TextSecondary,
                                     )
@@ -386,7 +399,9 @@ fun CurriculumScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                    Text("التالي في الخطة", style = SixthType.Micro, color = SixthPalette.TextMuted)
+                                    val position = CurriculumPlan.bookmark(state, firstUndone)
+                                    Text(if (position > 0) "أكمل من الدقيقة $position" else "التالي في الخطة",
+                                        style = SixthType.Micro, color = if (position > 0) SixthPalette.Cyan else SixthPalette.TextMuted)
                                     Text(
                                         text = firstUndone.title,
                                         style = SixthType.Meta,
@@ -399,15 +414,14 @@ fun CurriculumScreen(
                                         .background(SixthPalette.Blue)
                                         .tactileClickable {
                                             haptics.confirm()
-                                            actions.assignLectureToTodayStudyBlock(firstUndone.id)
-                                            onJumpToToday()
+                                            if (actions.assignLectureToTodayStudyBlock(firstUndone.id) != null) onJumpToToday()
                                         }
                                         .padding(horizontal = 12.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
-                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
-                                    Text("ادرسها اليوم", style = SixthType.Micro, color = Color.White)
+                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = SixthPalette.ZenAbyss, modifier = Modifier.size(15.dp))
+                                    Text("ادرسها اليوم", style = SixthType.Micro, color = SixthPalette.ZenAbyss)
                                 }
                             }
                         } else if (!isExpanded) {
@@ -496,14 +510,19 @@ fun CurriculumScreen(
                                                 color = if (done) SixthPalette.TextMuted else SixthPalette.TextPrimary,
                                                 textDecoration = if (done) TextDecoration.LineThrough else TextDecoration.None,
                                             )
-                                            Text(TimeFormat.formatDurationAr(lec.minutes), style = SixthType.Micro)
+                                            val mark = CurriculumPlan.bookmark(state, lec)
+                                            if (mark > 0 && !done) {
+                                                Text("وصلت للدقيقة $mark من ${lec.minutes}", style = SixthType.Micro, color = SixthPalette.Cyan)
+                                                Spacer(Modifier.height(5.dp))
+                                                AnimatedProgressTrack(mark.toFloat() / lec.minutes, accent = SixthPalette.Cyan,
+                                                    height = 4.dp, trackColor = SixthPalette.SurfaceElevated)
+                                            } else Text(TimeFormat.formatDurationAr(lec.minutes), style = SixthType.Micro)
                                         }
                                         if (!done) {
                                             IconButton(
                                                 onClick = {
                                                     haptics.confirm()
-                                                    actions.assignLectureToTodayStudyBlock(lec.id)
-                                                    onJumpToToday()
+                                                    if (actions.assignLectureToTodayStudyBlock(lec.id) != null) onJumpToToday()
                                                 },
                                                 modifier = Modifier.size(32.dp),
                                             ) {
@@ -574,6 +593,11 @@ fun CurriculumScreen(
                     }
                 }
 
+                if (filtered.any { !it.mastered }) {
+                    item(key = "mistake_practice") {
+                        PracticeEntry(filtered, today) { practiceCards = it }
+                    }
+                }
                 if (filtered.isEmpty()) {
                     item(key = "mistakes_empty") {
                         Level1Card {
@@ -610,30 +634,14 @@ fun CurriculumScreen(
     }
     }
 
-    if (pendingLectureConfirm != null) {
-        val (subj, lec) = pendingLectureConfirm!!
-        val currentlyDone = state.curriculum[lec.id]?.done == true
-        ConfirmActionDialog(
-            title = if (currentlyDone) "إلغاء إنجاز المحاضرة؟" else "تأكيد إنجاز المحاضرة",
-            message = if (currentlyDone) {
-                "هل تريد إرجاع «${lec.title}» إلى قائمة غير المنجز؟"
-            } else {
-                "هل تؤكد إتمام «${lec.title}» بتطبيق قاعدة: ${subj.confirmLabel}؟"
-            },
-            confirmLabel = if (currentlyDone) "إلغاء الإنجاز" else "نعم، ${subj.confirmLabel}",
-            onConfirm = {
-                haptics.confirm()
-                actions.toggleLectureDone(lec.id, !currentlyDone)
-                pendingLectureConfirm = null
-            },
-            onDismiss = { pendingLectureConfirm = null },
-            isDestructive = currentlyDone,
-        )
+    pendingLectureConfirm?.let { (subject, lecture) ->
+        LectureProgressSheet(state, subject, lecture, actions) { pendingLectureConfirm = null }
     }
 
     if (editingExam != null) {
         val exam = editingExam!!
-        var dateLabel by remember(exam.id) { mutableStateOf(exam.dateLabel) }
+        var subject by remember(exam.id) { mutableStateOf(exam.subject) }
+        var date by remember(exam.id) { mutableStateOf(runCatching { LocalDate.parse(exam.date) }.getOrNull()) }
         var scopeText by remember(exam.id) { mutableStateOf(exam.scope) }
         ModalBottomSheet(
             onDismissRequest = { editingExam = null },
@@ -643,17 +651,41 @@ fun CurriculumScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Text("تعديل امتحان ${exam.subject}", style = SixthType.SectionTitle)
-                SixthTextField(value = dateLabel, onValueChange = { dateLabel = it }, label = "وصف الموعد")
+                Text(if (exam.subject.isBlank()) "امتحان جديد" else "تعديل الامتحان", style = SixthType.SectionTitle)
+                SixthTextField(value = subject, onValueChange = { subject = it }, label = "المادة")
+                SecondaryButton(
+                    text = date?.let { "${TimeFormat.formatArabicDate(it)} ${it.year}" } ?: "تحديد الموعد",
+                    modifier = Modifier.fillMaxWidth(),
+                    icon = Icons.AutoMirrored.Rounded.EventNote,
+                    onClick = {
+                        val selected = date ?: today
+                        DatePickerDialog(context, { _, year, month, day ->
+                            date = LocalDate.of(year, month + 1, day)
+                        }, selected.year, selected.monthValue - 1, selected.dayOfMonth).show()
+                    },
+                )
+                Text(
+                    if (state.examPeriodMode) "تُخصَّص المراجعة لأقرب امتحان قادم حتى تنهيه أو يمرّ موعده."
+                    else "فعّل وضع الامتحانات من الإعدادات لتخصيص كتل الدراسة للمراجعة.",
+                    style = SixthType.Meta,
+                )
                 SixthTextField(value = scopeText, onValueChange = { scopeText = it }, label = "المادة المطلوبة", singleLine = false)
                 PrimaryButton(
-                    text = "حفظ التعديلات",
+                    text = "حفظ الامتحان",
+                    enabled = subject.isNotBlank() && date != null,
                     onClick = {
-                        actions.updateMonthExam(exam.copy(dateLabel = dateLabel.trim(), scope = scopeText.trim()))
+                        val chosen = date ?: return@PrimaryButton
+                        actions.updateMonthExam(exam.copy(
+                            subject = subject.trim(), date = chosen.toString(),
+                            dateLabel = TimeFormat.formatArabicDate(chosen), scope = scopeText.trim(),
+                            done = exam.done && exam.date == chosen.toString(),
+                        ))
                         editingExam = null
                     },
                     modifier = Modifier.fillMaxWidth(),
@@ -662,11 +694,21 @@ fun CurriculumScreen(
         }
     }
 
+    practiceCards?.let { cards ->
+        MistakePracticeSheet(
+            cards,
+            onRecord = { card, recalled -> actions.recordMistakeReview(card, today, recalled) },
+            onDismiss = { practiceCards = null },
+        )
+    }
+
     if (showAddMistake) {
-        var subjectId by remember { mutableStateOf(Seed.SUBJECTS.first().id) }
-        var chapter by remember { mutableStateOf("") }
-        var question by remember { mutableStateOf("") }
-        var solution by remember { mutableStateOf("") }
+        var subjectId by rememberSaveable {
+            mutableStateOf(Seed.SUBJECTS.firstOrNull { it.id == mistakeSubjectFilter }?.id ?: Seed.SUBJECTS.first().id)
+        }
+        var chapter by rememberSaveable { mutableStateOf("") }
+        var question by rememberSaveable { mutableStateOf("") }
+        var solution by rememberSaveable { mutableStateOf("") }
         ModalBottomSheet(
             onDismissRequest = { showAddMistake = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -675,6 +717,8 @@ fun CurriculumScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -723,14 +767,6 @@ fun CurriculumScreen(
         )
     }
 }
-
-private data class CurriculumMetrics(
-    val done: Int,
-    val total: Int,
-    val percent: Int,
-    val remainingVideoMin: Int,
-    val remainingWeightedMin: Int,
-)
 
 @Composable
 private fun ProgressRingBadge(percent: Int, accent: Color) {
@@ -810,14 +846,8 @@ private fun MistakeFlashcard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+            Column(Modifier.weight(1f)) {
                 StatusCapsule(text = subject?.name ?: item.subjectId, accent = accent)
-                if (item.chapter.isNotBlank()) {
-                    Text(item.chapter, style = SixthType.Micro)
-                }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 StatusCapsule(
@@ -831,6 +861,14 @@ private fun MistakeFlashcard(
             }
         }
 
+        if (item.chapter.isNotBlank()) {
+            Spacer(Modifier.height(8.dp))
+            Text(item.chapter, style = SixthType.Meta)
+        }
+        if (!item.mastered) MistakeReview.nextDate(item)?.let {
+            Spacer(Modifier.height(6.dp))
+            Text("موعد المراجعة · ${TimeFormat.formatArabicDate(it)}", style = SixthType.Micro)
+        }
         Spacer(Modifier.height(12.dp))
         Text(item.question, style = SixthType.CardTitle)
         Spacer(Modifier.height(12.dp))

@@ -12,6 +12,7 @@ class BootReceiver : BroadcastReceiver() {
         NetworkClock.init(appCtx)
         Repository.init(appCtx)
         NotificationHelper.ensureChannels(appCtx)
-        AlarmScheduler.syncAndScheduleAll(appCtx)
+        AlarmScheduler.syncAndScheduleAll(appCtx, deliver = intent.action != Intent.ACTION_BOOT_COMPLETED)
+        goAsync()?.let { result -> Repository.flushAsync { result.finish() } }
     }
 }

@@ -7,7 +7,6 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -33,7 +32,7 @@ import com.sixthos.app.data.AlarmOccurrence
  * Renders reliably over YouTube, browsers, games, and the launcher on Android 15 (Infinix Zero 40)
  * with zero Compose lifecycle issues inside a foreground Service.
  */
-object TaskAlertOverlayWindow {
+internal class TaskAlertOverlayWindow {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var windowManager: WindowManager? = null
     private var rootView: View? = null
@@ -112,24 +111,23 @@ object TaskAlertOverlayWindow {
                     setColor(accentAlpha(0x2A))
                 }
                 val badgeText = TextView(appCtx).apply {
-                    text = occurrence.category.labelAr
+                    text = occurrence.categoryLabel
                     setTextColor(accentColor)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                     typeface = boldFont ?: Typeface.DEFAULT_BOLD
                     background = badgeBg
                     setPadding(dp(12), dp(5), dp(12), dp(5))
                 }
-                val spacer = View(appCtx).apply {
-                    layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
-                }
+                // Reserve space for the countdown even at the phone's larger font scale.
+                badgeText.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    .apply { marginEnd = dp(10) }
                 val countdownText = TextView(appCtx).apply {
-                    text = "ينطفئ بعد ${(durationMs / 1000L).coerceAtLeast(1)}ث"
+                    text = appCtx.getString(R.string.alarm_countdown, (durationMs / 1000L).coerceAtLeast(1))
                     setTextColor(Color.parseColor("#34D399"))
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                     typeface = boldFont ?: Typeface.DEFAULT_BOLD
                 }
                 topRow.addView(badgeText)
-                topRow.addView(spacer)
                 topRow.addView(countdownText)
                 card.addView(topRow)
 
@@ -257,13 +255,9 @@ object TaskAlertOverlayWindow {
                     ),
                 )
 
-                val overlayType = if (Build.VERSION.SDK_INT >= 26) {
-                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                } else {
-                    @Suppress("DEPRECATION")
-                    WindowManager.LayoutParams.TYPE_PHONE
-                }
+                val overlayType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
 
+                // WindowManager overlays have no Activity to call setShowWhenLocked on.
                 @Suppress("DEPRECATION")
                 val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
@@ -296,7 +290,8 @@ object TaskAlertOverlayWindow {
                     .start()
 
                 // Smooth shrinking 10-second bar animation
-                barTrack.post {
+                barTrack.post drawBar@{
+                    if (rootView !== container) return@drawBar
                     val fullW = barTrack.width.coerceAtLeast(1)
                     progressAnimator = ValueAnimator.ofInt(fullW, 0).apply {
                         duration = durationMs.coerceAtLeast(1000L)
@@ -316,7 +311,7 @@ object TaskAlertOverlayWindow {
                     override fun run() {
                         val remSec = ((durationMs - (SystemClock.elapsedRealtime() - startAt) + 999L) / 1000L)
                             .coerceAtLeast(0L)
-                        countdownText.text = if (remSec > 0L) "ينطفئ بعد ${remSec}ث" else "انتهى"
+                        countdownText.text = if (remSec > 0L) appCtx.getString(R.string.alarm_countdown, remSec) else "انتهى"
                         if (remSec > 0L && rootView != null) {
                             mainHandler.postDelayed(this, 500L)
                         }
@@ -324,12 +319,18 @@ object TaskAlertOverlayWindow {
                 }
                 tickRunnable = updater
                 mainHandler.post(updater)
-            }
+            }.onFailure { dismissInternal() }
         }
     }
 
     fun dismiss() {
-        mainHandler.post { dismissInternal() }
+        // This handler belongs to this service instance only.
+        mainHandler.removeCallbacksAndMessages(null)
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            dismissInternal()
+        } else {
+            mainHandler.post { dismissInternal() }
+        }
     }
 
     private fun dismissInternal() {

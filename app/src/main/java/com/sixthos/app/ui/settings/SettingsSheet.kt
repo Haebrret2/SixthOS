@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -33,7 +32,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import com.sixthos.app.data.AppState
 import com.sixthos.app.data.Repository
 import com.sixthos.app.data.TemplateOverride
+import com.sixthos.app.domain.TimeFormat
 import com.sixthos.app.ui.AppActions
 import com.sixthos.app.ui.components.ConfirmActionDialog
 import com.sixthos.app.ui.components.Level1Card
@@ -66,20 +71,29 @@ fun SettingsSheet(
     val haptics = rememberHaptics()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
+    val fileScope = rememberCoroutineScope()
+    val saveStatus by Repository.saveStatus.collectAsStateWithLifecycle()
+    var transferring by remember { mutableStateOf(false) }
     var pendingImportState by remember { mutableStateOf<AppState?>(null) }
     var resetStep by remember { mutableIntStateOf(0) } // 0 = none, 1 = confirm 1/2, 2 = confirm 2/2
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json"),
     ) { uri ->
-        if (uri != null) {
-            runCatching {
-                context.contentResolver.openOutputStream(uri)?.use { out ->
-                    out.write(Repository.encodeState(state).toByteArray(Charsets.UTF_8))
+        if (uri != null) fileScope.launch {
+            transferring = true
+            try {
+                val snapshot = Repository.state.value
+                val success = withContext(Dispatchers.IO) {
+                    runCatching {
+                        requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { out ->
+                            out.write(Repository.encodeState(snapshot).toByteArray(Charsets.UTF_8))
+                        }
+                    }.isSuccess
                 }
-                actions.notify("تم تصدير النسخة الاحتياطية بنجاح")
-            }.onFailure {
-                actions.notify("تعذر حفظ الملف")
+                actions.notify(if (success) "حُفظت النسخة الاحتياطية" else "تعذّر حفظ النسخة. جرّب موقعاً آخر.")
+            } finally {
+                transferring = false
             }
         }
     }
@@ -87,14 +101,20 @@ fun SettingsSheet(
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
-        if (uri != null) {
-            val decoded = runCatching {
-                context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-            }.getOrNull()?.let { Repository.decodeStateOrNull(it) }
-            if (decoded != null) {
-                pendingImportState = decoded
-            } else {
-                actions.notify("الملف غير صالح أو تالف — تأكد من اختيار ملف نسخة احتياطية بصيغة JSON.")
+        if (uri != null) fileScope.launch {
+            transferring = true
+            try {
+                val decoded = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { input ->
+                            Repository.decodeStateOrNull(input.readText())
+                        }
+                    }.getOrNull()
+                }
+                if (decoded != null) pendingImportState = decoded
+                else actions.notify("تعذّر قراءة النسخة. اختر ملف JSON من قيادة السادس.")
+            } finally {
+                transferring = false
             }
         }
     }
@@ -147,7 +167,7 @@ fun SettingsSheet(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("وضع الامتحانات الجارية", style = SixthType.Body)
-                        Text("يعزل كتل الدراسة الحالية عن الخطة الكبرى أثناء امتحانات الشهر", style = SixthType.Micro)
+                        Text("عند وجود امتحان قادم، تبقى المراجعة مستقلة عن تقدّم المنهج", style = SixthType.Micro)
                     }
                     Switch(
                         checked = state.examPeriodMode,
@@ -170,7 +190,7 @@ fun SettingsSheet(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("وضع ليلة الامتحان الشهري", style = SixthType.Body)
-                        Text("يحوّل كتلة الأمن السيبراني إلى مراجعة مركزة للامتحان", style = SixthType.Micro)
+                        Text("يخصّص وقت القراءة للمراجعة دون زيادة هدف الدراسة", style = SixthType.Micro)
                     }
                     Switch(
                         checked = state.examEveMode,
@@ -192,20 +212,31 @@ fun SettingsSheet(
                     SquircleIconBadge(icon = Icons.Rounded.Backup, accent = SixthPalette.Emerald)
                     Column {
                         Text("النسخ الاحتياطي وسلامة البيانات", style = SixthType.CardTitle)
-                        Text("احفظ نسخة من تقدمك في المنهج وبنك الأخطاء والغيابات بصيغة JSON.", style = SixthType.Micro)
+                        Text("صدّر نسخة خارج مجلد التطبيق قبل التحديث. قد يحذف أندرويد النسخة التلقائية عند إزالة التطبيق.", style = SixthType.Micro)
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                SaveStatusPanel(saveStatus, transferring) {
+                    fileScope.launch {
+                        transferring = true
+                        try {
+                            Repository.retrySave()
+                        } finally {
+                            transferring = false
+                        }
                     }
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     PrimaryButton(
-                        text = "تصدير JSON",
+                        text = "تصدير JSON", enabled = !transferring,
                         onClick = { exportLauncher.launch("sixthos_backup_${NetworkClock.today()}.json") },
                         modifier = Modifier.weight(1f),
                         icon = Icons.Rounded.Upload,
                         accent = SixthPalette.Emerald,
                     )
                     SecondaryButton(
-                        text = "استيراد JSON",
+                        text = "استيراد JSON", enabled = !transferring,
                         onClick = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
                         modifier = Modifier.weight(1f),
                         icon = Icons.Rounded.Download,
@@ -244,21 +275,26 @@ fun SettingsSheet(
                     SquircleIconBadge(icon = Icons.Rounded.Info, accent = SixthPalette.Cyan)
                     Column {
                         Text("نظام القيادة الشخصي – السادس العلمي", style = SixthType.Body)
-                        Text("الإصدار 3.3 (صقل بصري شامل 120Hz + تزامن ومنبهات فائقة الاعتمادية)", style = SixthType.Micro)
+                        Text("الإصدار 3.4 · جدول مرن وسجل للدراسة", style = SixthType.Micro)
                     }
                 }
             }
         }
     }
 
-    if (pendingImportState != null) {
+    pendingImportState?.let { backup ->
+        val date = backup.lastActiveDate.takeIf { it.isNotBlank() }?.let { TimeFormat.formatIsoDate(it) }
+            ?: "تاريخ غير مسجّل"
+        val completed = backup.curriculum.values.count { it.done }
+        val partial = backup.curriculum.values.count { !it.done && it.positionMin > 0 }
         ConfirmActionDialog(
             title = "استبدال البيانات الحالية؟",
-            message = "سيتم استبدال بياناتك الحالية بالكامل بمحتوى النسخة الاحتياطية المختارة.",
-            confirmLabel = "نعم، استيراد",
+            message = "آخر نشاط في النسخة · $date\nمحاضرات مكتملة · $completed\nمواضع محفوظة · $partial\nأسئلة بنك الأخطاء · ${backup.mistakes.size}\nسيحلّ محتوى النسخة محلّ بياناتك الحالية بالكامل.",
+            confirmLabel = "استبدال البيانات",
+            isDestructive = true,
             onConfirm = {
-                actions.replaceState(pendingImportState!!)
-                actions.notify("تمت استعادة البيانات بنجاح")
+                actions.replaceState(backup)
+                actions.notify("فُتحت النسخة المستوردة")
                 pendingImportState = null
                 onDismiss()
             },

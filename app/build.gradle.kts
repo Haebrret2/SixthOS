@@ -5,7 +5,19 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+// Optional host-side Android 15 tests. Keep the normal local build independent
+// of Robolectric's Android runtime download.
+val androidQa = providers.gradleProperty("androidQa").orNull.toBoolean()
+
 android {
+    if (androidQa) {
+        sourceSets.getByName("test").java.srcDir("src/androidQa/java")
+        testOptions.unitTests.isIncludeAndroidResources = true
+        testOptions.unitTests.all {
+            it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+        }
+    }
+
     namespace = "com.sixthos.app"
     compileSdk = 35
 
@@ -13,12 +25,23 @@ android {
         applicationId = "com.sixthos.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 8
-        versionName = "3.3"
+        versionCode = 9
+        versionName = "3.4"
 
         vectorDrawables {
             useSupportLibrary = true
         }
+    }
+
+    // Preserve the original workstation signing identity (.sdk-cache/android-user/debug.keystore)
+    // without committing signing material or imposing Windows paths on CI.
+    val legacyKey = sequenceOf(
+        providers.gradleProperty("signingKeystorePath").orNull,
+        ".sdk-cache/android-user/debug.keystore",
+        ".sdk-cache/user-home/.android/debug.keystore",
+    ).filterNotNull().map(rootProject::file).firstOrNull { it.isFile }
+    if (legacyKey != null) {
+        signingConfigs.getByName("debug").storeFile = legacyKey
     }
 
     buildTypes {
@@ -54,6 +77,8 @@ android {
 }
 
 dependencies {
+    testImplementation(libs.junit)
+    if (androidQa) testImplementation(libs.robolectric)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)

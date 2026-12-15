@@ -6,7 +6,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.os.Bundle
+import android.net.Uri
+import com.sixthos.app.data.ActiveTimer
 import androidx.core.app.NotificationCompat
 import com.sixthos.app.MainActivity
 import com.sixthos.app.R
@@ -58,12 +59,17 @@ object NotificationHelper {
         nm.createNotificationChannel(timerChannel)
     }
 
+    internal fun timerUri(timer: ActiveTimer): String =
+        "sixthos://timer/${Uri.encode(timer.taskId)}/${timer.startedAtMs}"
+
     fun showOngoingTimer(
         context: Context,
         title: String,
         targetEndMs: Long,
         paused: Boolean,
         pausedRemainingText: String,
+        timer: ActiveTimer,
+        needsPaper: Boolean,
     ) {
         ensureChannels(context)
         val openIntent = Intent(context, MainActivity::class.java).apply {
@@ -80,13 +86,13 @@ object NotificationHelper {
         val donePi = PendingIntent.getBroadcast(
             context,
             4002,
-            Intent(context, AlarmReceiver::class.java).setAction(AlarmScheduler.ACTION_QUICK_DONE),
+            Intent(context, AlarmReceiver::class.java).setData(Uri.parse(timerUri(timer))).setAction(AlarmScheduler.ACTION_QUICK_DONE),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val skipPi = PendingIntent.getBroadcast(
             context,
             4003,
-            Intent(context, AlarmReceiver::class.java).setAction(AlarmScheduler.ACTION_QUICK_SKIP),
+            Intent(context, AlarmReceiver::class.java).setData(Uri.parse(timerUri(timer))).setAction(AlarmScheduler.ACTION_QUICK_SKIP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
@@ -96,22 +102,21 @@ object NotificationHelper {
             .setContentIntent(openPi)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .addAction(0, "أنجزت ✓", donePi)
-            .addAction(0, "إهمال ⏭", skipPi)
+            .addAction(0, if (needsPaper) "تأكيد الحلّ" else "أنجزت ✓", if (needsPaper) openPi else donePi)
+            .addAction(0, "تخطّي", skipPi)
 
         if (paused) {
             builder.setContentText("متوقف مؤقتاً · $pausedRemainingText")
         } else {
-            val extras = Bundle().apply { putBoolean("android.chronometerCountDown", true) }
             builder
                 .setContentText("المهمة جارية الآن — تنتقل تلقائياً عند انتهاء الوقت")
                 .setWhen(targetEndMs)
                 .setUsesChronometer(true)
-                .addExtras(extras)
+                .setChronometerCountDown(true)
         }
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(NOTIFICATION_ID_TIMER, builder.build())
+        if (nm.areNotificationsEnabled()) nm.notify(NOTIFICATION_ID_TIMER, builder.build())
     }
 
     fun cancelOngoingTimer(context: Context) {
@@ -141,6 +146,6 @@ object NotificationHelper {
             .build()
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify((500 + (System.currentTimeMillis() % 500)).toInt(), notification)
+        if (nm.areNotificationsEnabled()) nm.notify((500 + (System.currentTimeMillis() % 500)).toInt(), notification)
     }
 }
