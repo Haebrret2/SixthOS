@@ -1,8 +1,9 @@
-name: Build SixthOS v3.3 APK
+name: Build & Verify SixthOS v3.4
 
 on:
   push:
     branches: [ main, master ]
+  pull_request:
   workflow_dispatch:
 
 jobs:
@@ -23,17 +24,17 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Debug & Release APKs
-        run: gradle assembleDebug assembleRelease --no-daemon
+      - name: Run Unit Tests, Lint & Build APKs
+        run: gradle :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease --no-daemon
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: SixthOS-v3.3-debug-apk
+          name: SixthOS-v3.4-debug-apk
           path: app/build/outputs/apk/debug/*.apk
 
       - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: SixthOS-v3.3-release-apk
+          name: SixthOS-v3.4-release-apk
           path: app/build/outputs/apk/release/*.apk
