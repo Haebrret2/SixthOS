@@ -121,7 +121,7 @@ fun TodayScreen(
     val effectiveTier = remember(state, nowMinute) {
         StateEngine.resolveEffectiveTier(state, today, nowMin)
     }
-    val tierGoal = remember(effectiveTier) { StateEngine.targetStudyGoalForTier(effectiveTier) }
+    val tierGoal = remember(state, nowMinute) { StateEngine.studyGoal(state, today, nowMin) }
     val tasks = remember(state, nowMinute) { StateEngine.scheduledTasks(state, today, nowMin) }
 
     val upcomingExam = remember(state.monthExams, state.examPeriodMode, today) {
@@ -149,7 +149,7 @@ fun TodayScreen(
     val doneCount = remember(tasks, state.tasks) {
         tasks.count { state.tasks[it.id]?.status == TaskStatus.DONE }
     }
-    val goalMet = doneStudyCount >= tierGoal
+    val goalMet = tierGoal > 0 && doneStudyCount >= tierGoal
     val hasElapsedStudy = tasks.any {
         it.category == TaskCategory.STUDY && state.tasks[it.id]?.status == TaskStatus.EXPIRED
     }
@@ -613,9 +613,10 @@ fun TodayScreen(
                                     iconSize = 28.dp,
                                     cornerRadius = 18.dp,
                                 )
-                                Text(if (goalMet) "حقّقت هدف الدراسة" else "انتهت مواعيد اليوم", style = SixthType.ScreenTitle, textAlign = TextAlign.Center)
+                                Text(when { tasks.isEmpty() -> "يوم راحة" ; goalMet -> "حقّقت هدف الدراسة" ; else -> "انتهت مواعيد اليوم" }, style = SixthType.ScreenTitle, textAlign = TextAlign.Center)
                                 Text(
                                     text = when {
+                                        tierGoal == 0 -> "لا توجد كتل دراسية اليوم. خذ وقتك للراحة."
                                         goalMet -> "أنجزت ما خطّطت له. خذ وقتك للراحة."
                                         rescueMinutes != null -> "إذا بقيت عندك طاقة، يسعك أن تدرس قبل النوم. وإن درست بعيداً عن الهاتف فسجّل ما أنجزت."
                                         doneStudyCount == 0 && hasElapsedStudy -> "لم تُسجّل دراسة بعد. إن درست بعيداً عن الهاتف يمكنك إضافتها هنا."
@@ -631,11 +632,11 @@ fun TodayScreen(
                                 if (!goalMet && hasElapsedStudy) {
                                     SecondaryButton("سجّل ما درست", onClick = { showReview = true }, modifier = Modifier.fillMaxWidth())
                                 }
-                                WaitCountdownText(
+                                if (currentStage.dawnEpochMs != null) WaitCountdownText(
                                     targetEpochMs = currentStage.dawnEpochMs,
-                                    prefix = "الفجر القادم بعد ",
+                                    prefix = "أول محطة غداً بعد ",
                                     accent = SixthPalette.TextSecondary,
-                                )
+                                ) else Text("غداً يوم راحة", style = SixthType.Meta, color = SixthPalette.Cyan)
                             }
                         }
                     }

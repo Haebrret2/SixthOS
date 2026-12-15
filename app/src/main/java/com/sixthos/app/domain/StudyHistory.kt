@@ -15,7 +15,7 @@ object StudyHistory {
 
     fun snapshot(state: AppState, date: LocalDate, minute: Int, closed: Boolean = false): DayRecord {
         val tasks = StateEngine.todayTasks(state, date, minute)
-        val goal = StateEngine.targetStudyGoalForTier(StateEngine.resolveEffectiveTier(state, date, minute))
+        val goal = StateEngine.studyGoal(state, date, minute)
         val blocks = tasks.filter { it.category == TaskCategory.STUDY }.map { task ->
             val progress = state.tasks[task.id]
             val status = progress?.status ?: TaskStatus.PENDING
@@ -50,10 +50,9 @@ object StudyHistory {
     fun archive(state: AppState, previous: LocalDate, today: LocalDate): List<DayRecord> {
         val records = state.history.associateByTo(linkedMapOf()) { it.date }
         var date = maxOf(previous, today.minusDays(120))
-        val blank = AppState(monthExams = state.monthExams, examPeriodMode = state.examPeriodMode)
         while (date < today) {
             if (date == previous || date.toString() !in records) {
-                records[date.toString()] = snapshot(if (date == previous) state else blank, date, 1439, closed = true)
+                records[date.toString()] = snapshot(if (date == previous) state else DayPlanner.project(state, date), date, 1439, closed = true)
             }
             date = date.plusDays(1)
         }

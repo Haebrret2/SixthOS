@@ -122,7 +122,7 @@ sealed interface StageState {
         val totalCount: Int,
         val xpToday: Int,
         val savedMinutes: Int,
-        val dawnEpochMs: Long,
+        val dawnEpochMs: Long?,
     ) : StageState
 }
 
@@ -134,21 +134,17 @@ object StateEngine {
     private fun isResolved(status: TaskStatus?): Boolean =
         status == TaskStatus.DONE || status == TaskStatus.SKIPPED || status == TaskStatus.EXPIRED
 
-    /** Epoch ms of the first station tomorrow (the "next dawn" the finished-day card counts down to). */
-    private fun nextDayDawnEpochMs(date: LocalDate): Long {
-        val nextDate = date.plusDays(1)
-        val nextTasks = if (resolveTemplate(nextDate, TemplateOverride.AUTO) == TemplateOverride.WEEKEND) {
-            Seed.WEEKEND_TASKS
-        } else {
-            Seed.WORKDAY_TASKS
-        }
-        val firstMin = nextTasks.firstOrNull()?.startMin ?: 330
-        return TimeFormat.toEpochMs(nextDate.atTime(firstMin / 60, firstMin % 60))
+    private fun nextDayDawnEpochMs(state: AppState, date: LocalDate): Long? {
+        val next = date.plusDays(1)
+        val first = templateTasks(DayPlanner.project(state, next), next).firstOrNull() ?: return null
+        return TimeFormat.toEpochMs(next.atStartOfDay().plusMinutes(first.startMin.toLong()))
     }
 
-    internal fun templateTasks(state: AppState, date: LocalDate): List<TaskDef> =
-        if (resolveTemplate(date, state.templateOverride) == TemplateOverride.WEEKEND) Seed.WEEKEND_TASKS
-        else Seed.WORKDAY_TASKS
+    internal fun templateTasks(state: AppState, date: LocalDate): List<TaskDef> = DayPlanner.tasks(state, date)
+
+    fun studyGoal(state: AppState, date: LocalDate, minute: Int): Int =
+        minOf(targetStudyGoalForTier(resolveEffectiveTier(state, date, minute)),
+            templateTasks(state, date).count { it.category == TaskCategory.STUDY })
 
     // Evaluate missed windows in order, including linked PENDING slots. A day first
     // opened at 15:20 should look the same as a day synchronized every minute.
@@ -156,6 +152,7 @@ object StateEngine {
         if (state.dayTier != DayTier.AUTO) return state.dayTier
         val base = templateTasks(state, date)
         val study = base.filter { it.category == TaskCategory.STUDY }
+        if (study.isEmpty()) return DayTier.TIER_A
         val completed = study.mapNotNull { state.tasks[it.id] }.filter { it.status == TaskStatus.DONE }
         // Finishing a rescue block must not raise the goal again.
         val earnedGoal = completed.mapNotNull { it.goalAtCompletion }.minOrNull() ?: 3
@@ -243,16 +240,17 @@ object StateEngine {
     /** Preserve real accomplishments by study ordinal when changing a school day to a holiday. */
     fun changeTemplate(state: AppState, override: TemplateOverride, date: LocalDate): AppState {
         val next = state.copy(templateOverride = override)
-        val old = templateTasks(state, date)
-        val new = templateTasks(next, date)
+        val old = DayPlanner.base(date, state.templateOverride)
+        val new = DayPlanner.base(date, next.templateOverride)
         if (old == new) return next
+        val allowed = templateTasks(next, date).map { it.id }.toSet()
         val updated = state.tasks.toMutableMap()
         var timer = state.activeTimer
         for (task in old) {
             val index = old.filter { it.category == task.category }.indexOf(task)
             val other = new.filter { it.category == task.category }.getOrNull(index)
             val progress = state.tasks[task.id] ?: continue
-            if (other == null) {
+            if (other == null || other.id !in allowed) {
                 if (timer?.taskId == task.id) {
                     timer = null
                     updated[task.id] = progress.copy(status = TaskStatus.PENDING)
@@ -383,7 +381,7 @@ object StateEngine {
     /** Shared by the stage, alarm selection and auto-start. Keep past slots available for review. */
     fun scheduledTasks(state: AppState, date: LocalDate, nowMin: Int): List<TaskDef> {
         val tasks = todayTasks(state, date, nowMin)
-        val goal = targetStudyGoalForTier(resolveEffectiveTier(state, date, nowMin))
+        val goal = studyGoal(state, date, nowMin)
         val done = tasks.count { it.category == TaskCategory.STUDY && state.tasks[it.id]?.status == TaskStatus.DONE }
         val activeStudy = tasks.any { it.category == TaskCategory.STUDY && it.id == state.activeTimer?.taskId }
         var remaining = (goal - done - if (activeStudy) 1 else 0).coerceAtLeast(0)
@@ -409,7 +407,7 @@ object StateEngine {
         val studyTasks = todayTasks(state, date, nowMin).filter { it.category == TaskCategory.STUDY }
         val done = studyTasks.count { state.tasks[it.id]?.status == TaskStatus.DONE }
         val minute = nowMin ?: if (date == NetworkClock.today()) TimeFormat.minOfDay(NetworkClock.nowDateTime()) else 0
-        val goal = targetStudyGoalForTier(resolveEffectiveTier(state, date, minute))
+        val goal = studyGoal(state, date, minute)
         val paperTasks = studyTasks.filter { it.requiresPaperCheck && state.tasks[it.id]?.status == TaskStatus.DONE }
         val allPaper = paperTasks.all {
             val p = state.tasks[it.id]
@@ -464,9 +462,9 @@ object StateEngine {
         val state = migrateIfNeeded(rawState)
         val todayStr = today.toString()
         if (state.lastActiveDate.isBlank()) {
-            return state.copy(lastActiveDate = todayStr)
+            return DayPlanner.enterTerm(state.copy(lastActiveDate = todayStr), today)
         }
-        if (state.lastActiveDate == todayStr) return state
+        if (state.lastActiveDate == todayStr) return DayPlanner.enterTerm(state, today)
 
         val prevDate = runCatching { LocalDate.parse(state.lastActiveDate) }
             .getOrElse { today.minusDays(1) }
@@ -520,9 +518,12 @@ object StateEngine {
         }.takeLast(100)
         val keepSnoozedKeys = state.snoozedKeys.takeLast(100)
 
-        return state.copy(
+        val plan = DayPlanner.planFor(state, today)
+        return DayPlanner.enterTerm(state.copy(
             lastActiveDate = todayStr,
-            templateOverride = TemplateOverride.AUTO,
+            templateOverride = plan?.template ?: TemplateOverride.AUTO,
+            todayPlan = plan,
+            tomorrowPlan = null,
             dayTier = DayTier.AUTO,
             examEveMode = false,
             tasks = emptyMap(),
@@ -539,7 +540,7 @@ object StateEngine {
             snoozes = keepSnoozes,
             snoozedKeys = keepSnoozedKeys,
             firedKeys = keepFired,
-        )
+        ), today)
     }
 
     private fun reviewSubject(state: AppState, date: LocalDate, task: TaskDef): String? =
@@ -1062,7 +1063,7 @@ object StateEngine {
         // 3. All tasks for today are done/skipped/expired
         val doneCount = tasks.count { state.tasks[it.id]?.status == TaskStatus.DONE }
         val skippedCount = tasks.count { state.tasks[it.id]?.status == TaskStatus.SKIPPED }
-        val tomorrowDawnMs = nextDayDawnEpochMs(date)
+        val tomorrowDawnMs = nextDayDawnEpochMs(state, date)
         return StageState.DayFinished(
             doneCount = doneCount,
             skippedCount = skippedCount,

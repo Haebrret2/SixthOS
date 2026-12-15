@@ -386,6 +386,18 @@ data class WeekPlan(
     val note: String = "",
 )
 
+/** One Baghdad calendar date. Disabled slots are absent, never SKIPPED. */
+@Immutable
+@Serializable
+data class DayPlan(
+    val date: String = "",
+    val template: TemplateOverride = TemplateOverride.AUTO,
+    val disabled: Set<String> = emptySet(),
+    val startMinutes: Map<String, Int> = emptyMap(),
+    val subjects: Map<String, String> = emptyMap(),
+    val silenceNap: Boolean = false,
+)
+
 @Immutable
 @Serializable
 data class AppState(
@@ -423,4 +435,7 @@ data class AppState(
     val examsInitializedV31: Boolean = false,
     val dayTier: DayTier = DayTier.AUTO,
     val keepScheduledBreaks: Boolean = false,
+    val todayPlan: DayPlan? = null,
+    val tomorrowPlan: DayPlan? = null,
+    val midYearStarted: Boolean = false,
 )

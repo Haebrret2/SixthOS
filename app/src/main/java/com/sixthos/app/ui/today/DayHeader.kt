@@ -64,7 +64,9 @@ internal fun DayHeader(
                 Icon(Icons.Rounded.Settings, "الإعدادات", tint = SixthPalette.TextSecondary, modifier = Modifier.size(21.dp))
             }
         }
-        Row(
+        if (goal == 0) {
+            Text("اليوم بلا كتل دراسية", style = SixthType.Meta, color = SixthPalette.Cyan)
+        } else Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
