@@ -10,6 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -23,6 +24,11 @@ import com.sixthos.app.domain.TimeFormat
 import com.sixthos.app.ui.components.*
 import com.sixthos.app.ui.theme.SixthPalette
 import com.sixthos.app.ui.theme.SixthType
+
+private val lectureSelectionSaver = listSaver<Set<String>, String>(
+    save = { it.toList() },
+    restore = { it.toSet() },
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -39,10 +45,11 @@ internal fun MidYearScopeContent(state: AppState, onSave: (Set<String>) -> Unit,
         Seed.SUBJECTS.associateWith { subject -> CurriculumPlan.lectures(state, subject) }
     }
     val all = remember(groups) { groups.values.flatten().map { it.id }.toSet() }
-    var selected by rememberSaveable { mutableStateOf(ArrayList(state.midYearLectureIds.intersect(all))) }
+    var picked by rememberSaveable(stateSaver = lectureSelectionSaver) {
+        mutableStateOf(state.midYearLectureIds.intersect(all))
+    }
     var expanded by rememberSaveable { mutableStateOf<String?>(null) }
-    val picked = selected.toSet()
-    val metrics = remember(picked, state.curriculum) { CurriculumPlan.metrics(state, picked) }
+    val metrics = remember(picked, state.curriculum, state.arabicOptionalIncluded) { CurriculumPlan.metrics(state, picked) }
     Column(Modifier.fillMaxWidth().fillMaxHeight(.95f).padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("مطلوب نصف السنة", style = SixthType.ScreenTitle, modifier = Modifier.weight(1f))
@@ -54,7 +61,7 @@ internal fun MidYearScopeContent(state: AppState, onSave: (Set<String>) -> Unit,
                 Text("${picked.size} من ${all.size} محاضرة", style = SixthType.Body, color = SixthPalette.Cyan)
                 if (picked.isNotEmpty()) Text("المتبقي تقريباً · ${TimeFormat.formatDurationAr(metrics.remainingWeightedMin)}", style = SixthType.Micro)
             }
-            TextButton(onClick = { selected = if (picked == all) arrayListOf() else ArrayList(all) }) {
+            TextButton(onClick = { picked = if (picked == all) emptySet() else all }) {
                 Text(if (picked == all) "ألغِ التحديد" else "حدّد الكل", style = SixthType.Meta, color = SixthPalette.Blue)
             }
         }
@@ -73,7 +80,7 @@ internal fun MidYearScopeContent(state: AppState, onSave: (Set<String>) -> Unit,
                             Text(if (count == 0) "اختر المحاضرات" else "$count من ${ids.size}", style = SixthType.Micro)
                         }
                         TextButton(onClick = {
-                            selected = ArrayList(if (count == ids.size) picked - ids else picked + ids)
+                            picked = if (count == ids.size) picked - ids else picked + ids
                         }) {
                             Text(if (count == ids.size) "إلغاء" else "الكل", style = SixthType.Meta, color = SixthPalette.Cyan)
                         }
@@ -85,7 +92,7 @@ internal fun MidYearScopeContent(state: AppState, onSave: (Set<String>) -> Unit,
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                         .background(if (checked) SixthPalette.Cyan.copy(alpha = .09f) else SixthPalette.RecessedSurface)
                         .toggleable(checked, role = Role.Checkbox) { select ->
-                            selected = ArrayList(if (select) picked + lecture.id else picked - lecture.id)
+                            picked = if (select) picked + lecture.id else picked - lecture.id
                         }.heightIn(min = 54.dp).padding(12.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Checkbox(checked, onCheckedChange = null)
