@@ -53,7 +53,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sixthos.app.alarm.AlarmScheduler
@@ -162,7 +161,7 @@ fun AppRoot(openTodaySignal: Int = 0) {
             ) {
                 val activeTimer = state.activeTimer
                 if (activeTimer != null && currentTab != AppTab.TODAY) {
-                    val activeTask = remember(activeTimer.taskId, state.templateOverride, state.dayTier, state.examPeriodMode, nowMinute) {
+                    val activeTask = remember(state, nowMinute) {
                         StateEngine.todayTasks(state, nowMinute.toLocalDate(), TimeFormat.minOfDay(nowMinute))
                             .firstOrNull { it.id == activeTimer.taskId }
                     }
@@ -357,7 +356,7 @@ fun FloatingMiniTimerPill(
         ) {
             SquircleIconBadge(icon = icon, accent = accent, size = 32.dp, iconSize = 17.dp)
             Column(modifier = Modifier.weight(1f)) {
-                Text(title, style = SixthType.Micro, color = SixthPalette.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title.substringAfter(": "), style = SixthType.Micro, color = SixthPalette.TextPrimary)
                 Text(
                     text = if (isPaused) "متوقف مؤقتاً · $remText" else "جارية الآن · $remText",
                     style = SixthType.Micro,

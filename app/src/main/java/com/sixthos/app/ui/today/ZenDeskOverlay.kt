@@ -4,6 +4,9 @@ import android.app.Activity
 import android.view.WindowManager
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,6 +56,8 @@ import com.sixthos.app.data.Seed
 import com.sixthos.app.data.TaskDef
 import com.sixthos.app.data.TaskProgress
 import com.sixthos.app.data.TimerMode
+import com.sixthos.app.data.TaskCategory
+import com.sixthos.app.domain.TimeFormat
 import com.sixthos.app.ui.components.CategoryVisuals
 import com.sixthos.app.ui.components.SegmentedPillBar
 import com.sixthos.app.ui.components.SquircleIconBadge
@@ -181,7 +186,7 @@ fun ZenDeskOverlay(
                             )
                         }
                         Column(
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
@@ -200,7 +205,7 @@ fun ZenDeskOverlay(
                     }
                 } else {
                     Column(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.SpaceEvenly,
                     ) {
@@ -212,8 +217,6 @@ fun ZenDeskOverlay(
                                 text = task.title,
                                 style = SixthType.ScreenTitle,
                                 textAlign = TextAlign.Center,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
                             )
                             if (linked != null) {
                                 StatusCapsule(
@@ -305,10 +308,10 @@ private fun ZenDeskControlsOnly(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        SegmentedPillBar(
+        if (task.category == TaskCategory.STUDY) SegmentedPillBar(
             options = listOf(
                 TimerMode.BLOCK to "كاملة",
-                TimerMode.POMODORO to "50/10",
+                TimerMode.POMODORO to TimeFormat.bidiLtr("50/10"),
                 TimerMode.MICRO_15 to "شرارة ١٥د",
             ),
             selected = timer.mode,
@@ -366,7 +369,7 @@ private fun ZenDeskControlsOnly(
                 },
                 modifier = Modifier
                     .weight(1f)
-                    .height(50.dp)
+                    .heightIn(min = 50.dp)
                     .pressScale(),
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
@@ -390,17 +393,17 @@ private fun ZenDeskControlsOnly(
                 },
                 modifier = Modifier
                     .weight(1f)
-                    .height(50.dp)
+                    .heightIn(min = 50.dp)
                     .pressScale(),
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = SixthPalette.Emerald,
-                    contentColor = Color.White,
+                    contentColor = SixthPalette.ZenAbyss,
                 ),
             ) {
                 Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("إتمام المهمة", style = SixthType.Body, color = Color.White)
+                Text("إتمام المهمة", style = SixthType.Body, color = SixthPalette.ZenAbyss)
             }
         }
     }

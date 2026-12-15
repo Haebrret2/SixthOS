@@ -37,13 +37,13 @@ object SixthPalette {
     // Warm Crisp Neutral Typography Hierarchy
     val TextPrimary = Color(0xFFF6F8FC)
     val TextSecondary = Color(0xFF9AA5BA)
-    val TextMuted = Color(0xFF636E84)
+    val TextMuted = Color(0xFF8996AF)
 
     // Color-Psychology Calibrated Accents
-    val Blue = Color(0xFF5B7CFA)      // Serene Cognitive Focus Indigo-Sapphire
-    val Emerald = Color(0xFF10B981)   // Bioluminescent Momentum / Done
+    val Blue = Color(0xFF8BA8FF)      // Serene Cognitive Focus Indigo-Sapphire
+    val Emerald = Color(0xFF51D6AE)   // Bioluminescent Momentum / Done
     val Amber = Color(0xFFF59E0B)     // Warm Attention / Streak
-    val Rose = Color(0xFFEF4444)      // Urgent Stop / Destructive
+    val Rose = Color(0xFFFF787A)      // Urgent Stop / Destructive
 
     // Harmonized Mood Tints
     val Cyan = Color(0xFF38BDF8)
@@ -178,9 +178,9 @@ object SixthType {
 
 private val SixthDarkColors = darkColorScheme(
     primary = SixthPalette.Blue,
-    onPrimary = Color.White,
+    onPrimary = SixthPalette.ZenAbyss,
     secondary = SixthPalette.Cyan,
-    onSecondary = Color.White,
+    onSecondary = SixthPalette.ZenAbyss,
     tertiary = SixthPalette.Emerald,
     background = SixthPalette.Level0Canvas,
     onBackground = SixthPalette.TextPrimary,

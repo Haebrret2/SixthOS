@@ -103,7 +103,6 @@ fun ActiveTimerDial(
         animationSpec = infiniteRepeatable(tween(2600), RepeatMode.Reverse),
         label = "dialBreathAlpha",
     )
-    val breathAlpha = if (isPaused) 0.11f else breathAnim
     val phaseLabel = when {
         isPaused -> "متوقف مؤقتاً"
         timer.mode == TimerMode.MICRO_15 -> "شرارة ١٥ دقيقة"
@@ -111,7 +110,7 @@ fun ActiveTimerDial(
         timer.mode == TimerMode.POMODORO -> "تركيز · د${timer.pomoCycle}"
         else -> "وقت المحطة"
     }
-    val endClockText = "ينتهي ${TimeFormat.bidiLtr(TimeFormat.formatClock(timer.blockEndMs))}"
+    val endClockText = if (isPaused) "الوقت محفوظ" else "ينتهي ${TimeFormat.bidiLtr(TimeFormat.formatClock(targetEndMs))}"
 
     Box(
         modifier = modifier.size(dialSize),
@@ -124,7 +123,7 @@ fun ActiveTimerDial(
             // Soft radial ambient glow inside the dial
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(phaseAccent.copy(alpha = breathAlpha), Color.Transparent),
+                    colors = listOf(phaseAccent.copy(alpha = if (isPaused) 0.11f else breathAnim), Color.Transparent),
                     center = center,
                     radius = outerR * 0.92f,
                 ),
@@ -237,15 +236,15 @@ fun ActiveTimerDial(
             StatusCapsule(text = phaseLabel, accent = phaseAccent)
             Spacer(Modifier.height(6.dp))
             val countdownStr = TimeFormat.formatCountdown(remainingMs)
-            val dialFontSize = if (countdownStr.length > 5) 32.sp else 40.sp
+            val dialFontSize = if (countdownStr.length > 5) 28.sp else 38.sp
             Text(
-                text = countdownStr,
+                text = TimeFormat.bidiLtr(countdownStr),
                 style = SixthType.HeroKpi.copy(fontSize = dialFontSize, lineHeight = (dialFontSize.value + 8f).sp),
                 color = if (remainingMs == 0L) SixthPalette.Emerald else SixthPalette.TextPrimary,
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                text = if (remainingMs == 0L) "جاري الانتقال للتالية..." else endClockText,
+                text = if (remainingMs == 0L) "انتهى الوقت" else endClockText,
                 style = SixthType.Meta,
                 color = if (remainingMs == 0L) SixthPalette.Emerald else SixthPalette.TextSecondary,
             )

@@ -26,15 +26,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.RadioButtonUnchecked
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Spa
@@ -58,13 +54,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sixthos.app.data.AppState
-import com.sixthos.app.data.DayRecord
+import com.sixthos.app.ui.components.StudyWeekCard
 import com.sixthos.app.data.Seed
 import com.sixthos.app.data.TaskCategory
-import com.sixthos.app.data.TaskStatus
 import com.sixthos.app.domain.StateEngine
 import com.sixthos.app.domain.TimeFormat
 import com.sixthos.app.ui.AppActions
@@ -100,8 +94,8 @@ fun DisciplineScreen(
     val today = nowMinute.toLocalDate()
     val todayStr = today.toString()
 
-    val gate = remember(state.tasks, today) { StateEngine.studyGate(state, today, TimeFormat.minOfDay(nowMinute)) }
-    val tasks = remember(state.templateOverride, state.examEveMode, state.dayTier, state.activeTimer, today, nowMinute) {
+    val gate = remember(state, nowMinute) { StateEngine.studyGate(state, today, TimeFormat.minOfDay(nowMinute)) }
+    val tasks = remember(state, nowMinute) {
         StateEngine.todayTasks(state, today, TimeFormat.minOfDay(nowMinute))
     }
     val readingTask = remember(tasks) { tasks.firstOrNull { it.category == TaskCategory.READING } }
@@ -175,6 +169,10 @@ fun DisciplineScreen(
                         height = 6.dp,
                     )
                 }
+            }
+
+            item(key = "history_7days_card") {
+                StudyWeekCard(state, nowMinute, actions)
             }
 
             // Clean 2-Tile Summary Row: Calm Mind Streak + School Absence Guard (NO workout clutter!)
@@ -451,7 +449,7 @@ fun DisciplineScreen(
                         SquircleIconBadge(icon = Icons.AutoMirrored.Rounded.MenuBook, accent = SixthPalette.Pink)
                         Column {
                             Text("قراءة الكتب الهادئة", style = SixthType.CardTitle)
-                            Text("${state.reading.bookName} · ص ${state.reading.currentPage}/${state.reading.targetPage}", style = SixthType.Micro)
+                            Text("${state.reading.bookName} · ص ${TimeFormat.fraction(state.reading.currentPage, state.reading.targetPage)}", style = SixthType.Micro)
                         }
                     }
                     IconButton(onClick = { showEditBookSheet = true }) {
@@ -522,7 +520,7 @@ fun DisciplineScreen(
                         Text("الأمن السيبراني (60د)", style = SixthType.CardTitle)
                         Text(
                             text = if (cyberLocked) {
-                                "مقفول حتى إتمام الكتل الدراسية (${gate.done}/${gate.total})"
+                                "مقفول حتى إتمام الكتل الدراسية (${TimeFormat.fraction(gate.done, gate.total)})"
                             } else {
                                 "مفتوح اليوم · سجّل موضوع جلستك"
                             },
@@ -551,7 +549,7 @@ fun DisciplineScreen(
                                     .padding(horizontal = 12.dp, vertical = 8.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Text(log.topic, style = SixthType.Micro, color = SixthPalette.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                Text(log.topic, style = SixthType.Micro, color = SixthPalette.TextPrimary, modifier = Modifier.weight(1f))
                                 Spacer(Modifier.width(8.dp))
                                 Text("${log.minutes}د", style = SixthType.Micro, color = SixthPalette.Cyan)
                             }
@@ -561,79 +559,7 @@ fun DisciplineScreen(
             }
         }
 
-        // 7-Day Rhythm Bar Chart
-        item(key = "history_7days_card") {
-            val todayDone = tasks.count { state.tasks[it.id]?.status == TaskStatus.DONE }
-            val todayPct = if (tasks.isEmpty()) 0 else ((todayDone * 100.0) / tasks.size).roundToInt()
-            val todayBar = DayRecord(todayStr, todayDone, tasks.size, todayPct, state.bonusMinutesToday)
-            val bars = state.history.takeLast(6) + todayBar
-
-            Level1Card {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    SquircleIconBadge(icon = Icons.Rounded.BarChart, accent = SixthPalette.Blue)
-                    Column {
-                        Text("إيقاع آخر 7 أيام", style = SixthType.CardTitle)
-                        Text("نسبة الإنجاز اليومي", style = SixthType.Micro)
-                    }
-                }
-                Spacer(Modifier.height(16.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(112.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.Bottom,
-                ) {
-                    for (rec in bars) {
-                        val isToday = rec.date == todayStr
-                        val frac by animateFloatAsState(
-                            targetValue = rec.ratePercent.coerceIn(6, 100) / 100f,
-                            animationSpec = spring(dampingRatio = 0.82f, stiffness = 240f),
-                            label = "dayBar",
-                        )
-                        val barBrush = if (isToday) {
-                            Brush.verticalGradient(listOf(SixthPalette.Cyan, SixthPalette.Blue))
-                        } else {
-                            Brush.verticalGradient(listOf(SixthPalette.SurfaceElevated, SixthPalette.RecessedSurface))
-                        }
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Bottom,
-                        ) {
-                            Text(
-                                text = TimeFormat.formatPercent(rec.ratePercent),
-                                style = SixthType.Micro,
-                                color = if (isToday) SixthPalette.Blue else SixthPalette.TextMuted,
-                            )
-                            Spacer(Modifier.height(5.dp))
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(0.55f)
-                                    .height((66f * frac).dp)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(barBrush)
-                                    .border(
-                                        0.8.dp,
-                                        if (isToday) Color.Transparent else SixthPalette.HairlineBorder,
-                                        RoundedCornerShape(6.dp),
-                                    ),
-                            )
-                            Spacer(Modifier.height(5.dp))
-                            Text(
-                                text = if (isToday) "اليوم" else rec.date.takeLast(2),
-                                style = SixthType.Micro,
-                                color = if (isToday) SixthPalette.TextPrimary else SixthPalette.TextMuted,
-                            )
-                        }
-                    }
-                }
-            }
         }
-    }
     }
 
     // Confirmations & Bottom Sheets
