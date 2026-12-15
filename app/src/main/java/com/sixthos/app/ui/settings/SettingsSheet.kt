@@ -37,6 +37,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,6 +72,7 @@ fun SettingsSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val fileScope = rememberCoroutineScope()
+    val saveStatus by Repository.saveStatus.collectAsStateWithLifecycle()
     var transferring by remember { mutableStateOf(false) }
     var pendingImportState by remember { mutableStateOf<AppState?>(null) }
     var resetStep by remember { mutableIntStateOf(0) } // 0 = none, 1 = confirm 1/2, 2 = confirm 2/2
@@ -214,6 +216,17 @@ fun SettingsSheet(
                     }
                 }
                 Spacer(Modifier.height(12.dp))
+                SaveStatusPanel(saveStatus, transferring) {
+                    fileScope.launch {
+                        transferring = true
+                        try {
+                            Repository.retrySave()
+                        } finally {
+                            transferring = false
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     PrimaryButton(
                         text = "تصدير JSON", enabled = !transferring,
@@ -281,7 +294,7 @@ fun SettingsSheet(
             isDestructive = true,
             onConfirm = {
                 actions.replaceState(backup)
-                actions.notify("تمت استعادة البيانات بنجاح")
+                actions.notify("فُتحت النسخة المستوردة")
                 pendingImportState = null
                 onDismiss()
             },
