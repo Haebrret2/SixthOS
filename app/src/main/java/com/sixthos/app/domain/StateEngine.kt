@@ -692,6 +692,16 @@ object StateEngine {
         return TimeFormat.toEpochMs(date.atStartOfDay().plusMinutes(limit.toLong()))
     }
 
+    /** A delayed tap must not act on a replacement timer or steal an expired block from the history. */
+    fun acceptsTimerAction(state: AppState, shown: ActiveTimer, now: LocalDateTime): Boolean {
+        if (state.activeTimer != shown || state.lastActiveDate != now.toLocalDate().toString()) return false
+        val ms = TimeFormat.toEpochMs(now)
+        if (ms < shown.startedAtMs) return false
+        if (shown.pausedAtMs == null) return ms < shown.blockEndMs
+        // An intentional pause may survive the old end, but never the next station or sleep.
+        return ms >= shown.pausedAtMs && syncWithClock(state, now).state.activeTimer == shown
+    }
+
     fun extendActiveTimer(state: AppState, extraMinutes: Int = 10): AppState {
         val timer = state.activeTimer ?: return state
         if (extraMinutes <= 0) return state
@@ -835,7 +845,7 @@ object StateEngine {
 
         val prev = state.tasks[taskId] ?: TaskProgress()
         if (prev.status != TaskStatus.ACTIVE || state.activeTimer?.taskId != taskId ||
-            (state.lastActiveDate.isNotEmpty() && state.lastActiveDate != date.toString())) {
+            !acceptsTimerAction(state, state.activeTimer, now)) {
             return CompleteOutcome(state, CompleteResult.NOT_FOUND)
         }
         val paperOk = prev.paperChecked || forceConfirmPaper
@@ -909,7 +919,17 @@ object StateEngine {
 
         val updatedTasks = state.tasks.toMutableMap()
         val prev = updatedTasks[taskId] ?: TaskProgress()
-        if (isResolved(prev.status) || (state.activeTimer != null && state.activeTimer.taskId != taskId)) return SkipOutcome(state)
+        if (isResolved(prev.status) || state.lastActiveDate != date.toString()) return SkipOutcome(state)
+        val timer = state.activeTimer
+        if (timer != null) {
+            if (timer.taskId != taskId || !acceptsTimerAction(state, timer, now)) return SkipOutcome(state)
+        } else {
+            // The waiting screen can skip only the visible, still available station.
+            val minute = TimeFormat.minOfDay(now)
+            val available = scheduledTasks(state, date, minute)
+            val first = available.firstOrNull { !isResolved(state.tasks[it.id]?.status) }
+            if (first?.id != taskId || minute >= effectiveTimes(first, available, state.alarmShift).second) return SkipOutcome(state)
+        }
         updatedTasks[taskId] = prev.copy(status = TaskStatus.SKIPPED)
 
         var nextState = state.copy(

@@ -3,6 +3,7 @@ package com.sixthos.app.ui
 import android.content.Context
 import com.sixthos.app.alarm.AlarmScheduler
 import com.sixthos.app.alarm.SoundPlayer
+import com.sixthos.app.data.ActiveTimer
 import com.sixthos.app.data.AlarmSetting
 import com.sixthos.app.data.AppState
 import com.sixthos.app.data.CustomAlarm
@@ -62,27 +63,36 @@ class AppActions(
         if (date == now.toLocalDate()) syncWithClock()
     }
 
-    fun extendActiveTimer(extraMinutes: Int = 10) {
+    private fun changedStation() {
+        syncWithClock()
+        onShowMessage("تغيّر وقت المحطة. إذا درستَ، يمكنك تسجيلها من سجلّ الدراسة.")
+    }
+
+    private fun editVisibleTimer(shown: ActiveTimer, change: (AppState, Long) -> AppState): Boolean {
+        var current = false
+        Repository.update { state ->
+            val now = NetworkClock.nowDateTime()
+            current = StateEngine.acceptsTimerAction(state, shown, now)
+            if (current) change(state, TimeFormat.toEpochMs(now)) else state
+        }
+        if (current) rescheduleAll() else changedStation()
+        return current
+    }
+
+    fun extendActiveTimer(shown: ActiveTimer, extraMinutes: Int = 10) {
         var extended = false
-        Repository.update { s ->
-            StateEngine.extendActiveTimer(s, extraMinutes).also { extended = it != s }
+        val accepted = editVisibleTimer(shown) { state, _ ->
+            StateEngine.extendActiveTimer(state, extraMinutes).also { extended = it != state }
         }
-        rescheduleAll()
-        onShowMessage(if (extended) "أضفنا $extraMinutes دقائق" else "لا تتّسع الفترة قبل الموعد التالي للتمديد")
+        if (accepted) onShowMessage(if (extended) "أضفنا $extraMinutes دقائق" else "لا تتّسع الفترة قبل الموعد التالي للتمديد")
     }
 
-    fun togglePauseTimer() {
-        Repository.update { s ->
-            StateEngine.togglePauseTimer(s, NetworkClock.nowMillis())
-        }
-        rescheduleAll()
+    fun togglePauseTimer(shown: ActiveTimer) {
+        editVisibleTimer(shown, StateEngine::togglePauseTimer)
     }
 
-    fun setTimerMode(mode: TimerMode) {
-        Repository.update { s ->
-            StateEngine.setTimerMode(s, mode, NetworkClock.nowMillis())
-        }
-        rescheduleAll()
+    fun setTimerMode(shown: ActiveTimer, mode: TimerMode) {
+        editVisibleTimer(shown) { state, ms -> StateEngine.setTimerMode(state, mode, ms) }
     }
 
     fun syncPomodoroAdvance() = syncWithClock()
@@ -98,6 +108,7 @@ class AppActions(
             )
             outcome.state
         }
+        if (outcome.result == CompleteResult.NOT_FOUND) changedStation()
         if (outcome.result == CompleteResult.OK) {
             rescheduleAll()
             val bonusText = if (outcome.savedMin > 0) " · وفّرت ${outcome.savedMin}د" else ""
@@ -112,7 +123,10 @@ class AppActions(
             outcome = StateEngine.skipAndAdvance(s, taskId, NetworkClock.nowDateTime())
             outcome.state
         }
-        if (outcome.skippedTitle.isEmpty()) return outcome
+        if (outcome.skippedTitle.isEmpty()) {
+            changedStation()
+            return outcome
+        }
         rescheduleAll()
         onShowUndoableMessage(
             "تخطّيت هذه المحطة",

@@ -174,7 +174,7 @@ fun TodayScreen(
     var pendingSwitch by remember(stageKey) { mutableStateOf<TaskDef?>(null) }
     var showTierSheet by remember { mutableStateOf(false) }
     var showLecturePickerForTaskId by remember { mutableStateOf<String?>(null) }
-    var pendingPaperConfirmTaskId by remember { mutableStateOf<String?>(null) }
+    var pendingPaperConfirmTaskId by remember(today, stageKey) { mutableStateOf<String?>(null) }
     var pendingCompleteLectureId by remember { mutableStateOf<String?>(null) }
 
     fun handleCompleteTask(taskId: String, forceConfirmPaper: Boolean = false) {
@@ -204,8 +204,8 @@ fun TodayScreen(
             timer = stage.timer,
             progress = (state.tasks[stage.task.id] ?: TaskProgress()).let { if (examPeriodActive) it.copy(linkedLectureId = null) else it },
             onMinimize = { onSetZenModeOpen(false) },
-            onTogglePause = { actions.togglePauseTimer() },
-            onChangeMode = { actions.setTimerMode(it) },
+            onTogglePause = { actions.togglePauseTimer(stage.timer) },
+            onChangeMode = { actions.setTimerMode(stage.timer, it) },
             onTogglePaperCheck = { actions.setTaskPaperChecked(stage.task.id, it) },
             onCompleteTask = {
                 handleCompleteTask(stage.task.id)
@@ -389,7 +389,7 @@ fun TodayScreen(
                                         TimerMode.MICRO_15 to "شرارة ١٥د",
                                     ),
                                     selected = currentStage.timer.mode,
-                                    onSelect = { actions.setTimerMode(it) },
+                                    onSelect = { actions.setTimerMode(currentStage.timer, it) },
                                 )
                                 Spacer(Modifier.height(10.dp))
                             }
@@ -431,14 +431,14 @@ fun TodayScreen(
                                     iconTint = SixthPalette.Blue,
                                     onClick = {
                                         haptics.tick()
-                                        actions.extendActiveTimer(10)
+                                        actions.extendActiveTimer(currentStage.timer)
                                     },
                                     modifier = Modifier.weight(0.9f),
                                 )
                                 if (!task.isFixedTime || isPaused) IconButton(
                                     onClick = {
                                         haptics.tick()
-                                        actions.togglePauseTimer()
+                                        actions.togglePauseTimer(currentStage.timer)
                                     },
                                     modifier = Modifier
                                         .pressScale()
