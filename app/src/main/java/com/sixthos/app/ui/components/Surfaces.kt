@@ -86,7 +86,7 @@ fun AtmosphericBackdrop(
                 drawRect(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            smoothAccent.copy(alpha = 0.19f),
+                            smoothAccent.copy(alpha = 0.12f),
                             smoothAccent.copy(alpha = 0.05f),
                             Color.Transparent,
                         ),
@@ -118,7 +118,7 @@ fun Level1Card(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(cornerRadius)
-    val fillBrush = Brush.verticalGradient(listOf(Color(0xFF131A2B), SixthPalette.Level1Card))
+    val fillBrush = Brush.verticalGradient(listOf(Color(0xFF122333), SixthPalette.Level1Card))
     val borderBrush = Brush.verticalGradient(
         listOf(borderColor, borderColor.copy(alpha = borderColor.alpha * 0.45f)),
     )
@@ -155,7 +155,7 @@ fun HeroSpecularCard(
         label = "heroAccent",
     )
     val bgBrush = Brush.verticalGradient(
-        colors = listOf(Color(0xFF1A243B), Color(0xFF121829), Color(0xFF0E1320)),
+        colors = listOf(Color(0xFF183247), Color(0xFF112435), Color(0xFF0B1724)),
     )
     val specularBorder = Brush.verticalGradient(
         colors = listOf(

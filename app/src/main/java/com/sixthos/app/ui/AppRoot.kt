@@ -180,7 +180,7 @@ fun AppRoot(openTodaySignal: Int = 0) {
                     }
                     if (activeTask != null) {
                         FloatingMiniTimerPill(
-                            title = activeTask.title,
+                            title = com.sixthos.app.ui.today.stageTitle(activeTask),
                             timer = activeTimer,
                             accent = CategoryVisuals.accent(activeTask.category),
                             icon = CategoryVisuals.icon(activeTask.category),
@@ -222,11 +222,11 @@ fun AppRoot(openTodaySignal: Int = 0) {
                     for (tab in AppTab.entries) {
                         val selected = tab == currentTab
                         val pillBg by animateColorAsState(
-                            targetValue = if (selected) SixthPalette.Blue.copy(alpha = 0.17f) else Color.Transparent,
+                            targetValue = if (selected) SixthPalette.Emerald.copy(alpha = 0.14f) else Color.Transparent,
                             label = "navPillBg",
                         )
                         val fg by animateColorAsState(
-                            targetValue = if (selected) SixthPalette.Blue else SixthPalette.TextMuted,
+                            targetValue = if (selected) SixthPalette.Emerald else SixthPalette.TextMuted,
                             label = "navFg",
                         )
                         Column(
@@ -250,7 +250,7 @@ fun AppRoot(openTodaySignal: Int = 0) {
                                     .background(pillBg)
                                     .border(
                                         0.8.dp,
-                                        if (selected) SixthPalette.Blue.copy(alpha = 0.32f) else Color.Transparent,
+                                        if (selected) SixthPalette.Emerald.copy(alpha = 0.30f) else Color.Transparent,
                                         CircleShape,
                                     ),
                                 contentAlignment = Alignment.Center,

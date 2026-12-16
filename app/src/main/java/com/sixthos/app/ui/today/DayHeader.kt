@@ -38,6 +38,7 @@ internal fun DayHeader(
     onReplan: () -> Unit,
     onSettings: () -> Unit,
     onSync: () -> Unit,
+    onCheckAlarms: (() -> Unit)? = null,
 ) {
     val color = when (tier) {
         DayTier.TIER_C -> SixthPalette.Emerald
@@ -53,13 +54,17 @@ internal fun DayHeader(
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Column(Modifier.weight(1f)) {
                 Text(TimeFormat.DAY_NAMES[today.dayOfWeek].orEmpty(), style = SixthType.Body)
                 Text(TimeFormat.formatArabicDate(today).substringAfter("، "), style = SixthType.Micro)
             }
             LiveSyncedClockPill(onSyncedTap = onSync)
+            if (onCheckAlarms != null) IconButton(onClick = onCheckAlarms, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Rounded.NotificationsActive, "راجع أذونات المنبّهات", tint = SixthPalette.Amber,
+                    modifier = Modifier.size(21.dp))
+            }
             IconButton(onClick = onSettings, modifier = Modifier.size(44.dp)) {
                 Icon(Icons.Rounded.Settings, "الإعدادات", tint = SixthPalette.TextSecondary, modifier = Modifier.size(21.dp))
             }

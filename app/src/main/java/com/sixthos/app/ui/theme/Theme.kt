@@ -22,12 +22,12 @@ import com.sixthos.app.R
 object SixthPalette {
     // Deep OLED Midnight-Silk Surface Hierarchy (Tailored for Infinix Zero 40 AMOLED)
     val ZenAbyss = Color(0xFF04060B)
-    val Level0Canvas = Color(0xFF06080F)
-    val NavBarSurface = Color(0xFF0A0D16)
-    val RecessedSurface = Color(0xFF0D111C)
-    val Level1Card = Color(0xFF101522)
-    val Level2Hero = Color(0xFF151C2E)
-    val SurfaceElevated = Color(0xFF1C2438)
+    val Level0Canvas = Color(0xFF050C14)
+    val NavBarSurface = Color(0xFF09131F)
+    val RecessedSurface = Color(0xFF08131F)
+    val Level1Card = Color(0xFF0E1C2B)
+    val Level2Hero = Color(0xFF14283B)
+    val SurfaceElevated = Color(0xFF192F41)
 
     // Whisper-soft white specular hairlines
     val HairlineBorder = Color(0x14FFFFFF) // ~8% white
@@ -36,18 +36,18 @@ object SixthPalette {
 
     // Warm Crisp Neutral Typography Hierarchy
     val TextPrimary = Color(0xFFF6F8FC)
-    val TextSecondary = Color(0xFF9AA5BA)
-    val TextMuted = Color(0xFF8996AF)
+    val TextSecondary = Color(0xFFB0BFD2)
+    val TextMuted = Color(0xFF96A9BF)
 
     // Color-Psychology Calibrated Accents
-    val Blue = Color(0xFF8BA8FF)      // Serene Cognitive Focus Indigo-Sapphire
-    val Emerald = Color(0xFF51D6AE)   // Bioluminescent Momentum / Done
-    val Amber = Color(0xFFF59E0B)     // Warm Attention / Streak
+    val Blue = Color(0xFF97BAFF)      // Serene Cognitive Focus Indigo-Sapphire
+    val Emerald = Color(0xFF64E6C3)   // Bioluminescent Momentum / Done
+    val Amber = Color(0xFFFFBE64)     // Warm Attention / Streak
     val Rose = Color(0xFFFF787A)      // Urgent Stop / Destructive
 
     // Harmonized Mood Tints
-    val Cyan = Color(0xFF38BDF8)
-    val Violet = Color(0xFFA78BFA)
+    val Cyan = Color(0xFF73D8F7)
+    val Violet = Color(0xFFBDA4FF)
     val Pink = Color(0xFFF472B6)
     val Teal = Color(0xFF2DD4BF)
 }
