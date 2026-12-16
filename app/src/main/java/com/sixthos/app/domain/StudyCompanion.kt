@@ -20,7 +20,7 @@ object StudyCompanion {
         val plan = state.todayPlan?.takeIf { it.date == date.toString() && task.id !in it.disabled }
         val subject = progress?.linkedLectureId?.let { Seed.findLecture(it)?.first?.id }
         val planned = plan?.subjects?.get(task.id)
-        if (subject == null || subject == planned) {
+        if (subject == null || planned == null || subject == planned) {
             plan?.firstSteps?.get(task.id)?.let(::cleanStep)?.takeIf { it.isNotBlank() }?.let { return it }
         }
         return when (subject ?: planned) {
@@ -58,6 +58,7 @@ object StudyCompanion {
 
     /** A transient acknowledgement. Never persist it or grant additional XP. */
     internal fun win(before: AppState, after: AppState, taskId: String, now: LocalDateTime): Win? {
+        if (!after.showStudyRewards) return null
         val day = StudyHistory.snapshot(after, now.toLocalDate(), TimeFormat.minOfDay(now))
         val slot = day.studyBlocks.firstOrNull { it.id == taskId && it.status == TaskStatus.DONE } ?: return null
         if (slot.confirmedAway || before.tasks[taskId]?.status != TaskStatus.ACTIVE) return null

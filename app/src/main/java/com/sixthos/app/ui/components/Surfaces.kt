@@ -262,7 +262,7 @@ fun AnimatedProgressTrack(
         if (progress > 0f || animProgress > 0.005f) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(animProgress.coerceAtLeast(0.03f))
+                    .fillMaxWidth(animProgress.coerceIn(0f, 1f))
                     .height(height)
                     .clip(CircleShape)
                     .background(

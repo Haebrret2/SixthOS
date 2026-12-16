@@ -5,6 +5,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -203,6 +204,17 @@ fun SettingsSheet(
                 }
             }
 
+            Level1Card(contentPadding = PaddingValues(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text("النقاط ومكافأة الإنجاز", style = SixthType.CardTitle)
+                        Text("أطفئها لإخفاء النقاط والمستويات ورسالة الإنجاز. يبقى تقدّمك محفوظاً.",
+                            style = SixthType.Micro)
+                    }
+                    Switch(checked = state.showStudyRewards, onCheckedChange = actions::setStudyRewards)
+                }
+            }
+
             // JSON Backup & Restore
             Level1Card {
                 Row(
@@ -275,7 +287,11 @@ fun SettingsSheet(
                     SquircleIconBadge(icon = Icons.Rounded.Info, accent = SixthPalette.Cyan)
                     Column {
                         Text("نظام القيادة الشخصي – السادس العلمي", style = SixthType.Body)
-                        Text("الإصدار 3.5 · جدول الغد ودراسة نصف السنة", style = SixthType.Micro)
+                        val version = remember(context) {
+                            @Suppress("DEPRECATION")
+                            context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
+                        }
+                        Text("الإصدار $version · بداية هادئة وتقدّم أسبوعي", style = SixthType.Micro)
                     }
                 }
             }

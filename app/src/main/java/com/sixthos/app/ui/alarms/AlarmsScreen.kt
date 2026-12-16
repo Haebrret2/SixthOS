@@ -82,6 +82,7 @@ import com.sixthos.app.ui.AppActions
 import com.sixthos.app.ui.components.AtmosphericBackdrop
 import com.sixthos.app.ui.components.ConfirmActionDialog
 import com.sixthos.app.ui.components.HeroSpecularCard
+import com.sixthos.app.ui.components.AlarmDial
 import com.sixthos.app.ui.components.Level1Card
 import com.sixthos.app.ui.components.PrimaryButton
 import com.sixthos.app.ui.components.ScreenHeader
@@ -182,7 +183,7 @@ fun AlarmsScreen(
     AtmosphericBackdrop(accent = SixthPalette.Blue) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 10.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item(key = "alarms_header") {
@@ -194,9 +195,8 @@ fun AlarmsScreen(
                 )
             }
 
-        // Apple-Clock / Braun Hardware Bedside Hero Card
         item(key = "next_alarm_bedside_widget") {
-            HeroSpecularCard(accent = SixthPalette.Blue) {
+            HeroSpecularCard(accent = SixthPalette.Violet, contentPadding = PaddingValues(17.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -220,13 +220,18 @@ fun AlarmsScreen(
                 Spacer(Modifier.height(14.dp))
 
                 if (nextAlarm != null) {
-                    Text(
-                        text = TimeFormat.bidiLtr(TimeFormat.formatClock(nextAlarm.triggerAtMs)),
-                        style = SixthType.BedsideClock,
-                    )
-                    val alarmDate = TimeFormat.fromEpochMs(nextAlarm.triggerAtMs).toLocalDate()
-                    if (alarmDate != nowMinute.toLocalDate()) {
-                        Text(TimeFormat.formatArabicDate(alarmDate), style = SixthType.Meta)
+                    val alarmTime = TimeFormat.fromEpochMs(nextAlarm.triggerAtMs)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text(TimeFormat.bidiLtr(TimeFormat.formatClock(nextAlarm.triggerAtMs)), style = SixthType.HeroKpi)
+                            Text(when (alarmTime.toLocalDate()) {
+                                nowMinute.toLocalDate() -> "اليوم · توقيت بغداد"
+                                nowMinute.toLocalDate().plusDays(1) -> "غداً · توقيت بغداد"
+                                else -> TimeFormat.formatArabicDate(alarmTime.toLocalDate())
+                            }, style = SixthType.Meta, color = SixthPalette.TextSecondary)
+                        }
+                        AlarmDial(alarmTime)
                     }
                     Spacer(Modifier.height(4.dp))
                     Text(

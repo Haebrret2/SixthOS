@@ -1,6 +1,8 @@
 package com.sixthos.app
 
 import com.sixthos.app.data.*
+import com.sixthos.app.alarm.AlarmReconciler
+import com.sixthos.app.alarm.AlarmScheduler
 import com.sixthos.app.domain.*
 import kotlinx.serialization.json.Json
 import org.junit.Assert.*
@@ -54,6 +56,7 @@ class StudyCompanionTest {
             """{"todayPlan":{"date":"$day"},"activeTimer":{"taskId":"w6","startedAtMs":1,"blockEndMs":2}}""")
         assertNull(old.activeTimer!!.firstFiveEndMs)
         assertTrue(old.todayPlan!!.firstSteps.isEmpty())
+        assertTrue(old.showStudyRewards)
         assertEquals(active, Json.decodeFromString(AppState.serializer(), Json.encodeToString(AppState.serializer(), active)))
     }
 
@@ -110,5 +113,37 @@ class StudyCompanionTest {
         assertEquals("حقّقت هدف اليوم", StateEngine.completeAndAdvance(late,"w10",at(230)).win?.title)
         val level = StateEngine.completeAndAdvance(active.copy(focusXp=200),"w6",at(12),true).win
         assertTrue(level!!.title.contains("المستوى 2"))
+    }
+
+    @Test fun starterAndPersonalCueDoNotLeakIntoAlertOrRescheduleIt() {
+        val withCue = active.copy(todayPlan = DayPlan(day.toString(), firstSteps = mapOf("w6" to "private cue")))
+        assertEquals(AlarmScheduler.nextAlert(initial, at(3)), AlarmScheduler.nextAlert(withCue, at(3)))
+        assertNull(AlarmReconciler.reconcile(withCue, at(7)).alert)
+        val end = AlarmReconciler.reconcile(withCue, at(75))
+        assertTrue(end.alert!!.label.contains("انتهى"))
+        assertFalse(end.alert!!.label.contains("private cue"))
+        assertNull(AlarmReconciler.reconcile(end.state, at(75).plusSeconds(1)).alert)
+        assertEquals(0, end.state.focusXp)
+    }
+
+    @Test fun rewardPreferenceChangesOnlyPresentationAcrossMidnight() {
+        val quiet = active.copy(showStudyRewards = false)
+        val win = StateEngine.completeAndAdvance(quiet,"w6",at(24),true)
+        assertEquals(CompleteResult.OK, win.result)
+        assertNull(win.win)
+        assertEquals(StudyHistory.STUDY_XP, win.state.focusXp)
+        val next = StateEngine.syncWithClock(win.state, at(24).plusDays(1)).state
+        assertFalse(next.showStudyRewards)
+        assertEquals(1, StudyCompanion.week(next,at(24).plusDays(1)).blocks)
+    }
+
+    @Test fun personalCueSurvivesAnUnspecifiedSubjectButRespectsASubjectSwitch() {
+        val task = Seed.WORKDAY_TASKS.single { it.id == "w6" }
+        val plan = DayPlan(day.toString(),firstSteps = mapOf("w6" to "سؤال ٤"))
+        val linked = LectureGuide.bind(active.copy(todayPlan = plan), active.activeTimer!!, "math_1",at(4))
+        assertEquals("math_1",linked.tasks["w6"]?.linkedLectureId)
+        assertEquals("سؤال ٤", StudyCompanion.cue(linked,day,task))
+        val switched = linked.copy(todayPlan = plan.copy(subjects = mapOf("w6" to "ar")))
+        assertNotEquals("سؤال ٤", StudyCompanion.cue(switched,day,task))
     }
 }

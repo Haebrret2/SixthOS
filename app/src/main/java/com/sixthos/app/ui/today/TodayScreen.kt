@@ -424,11 +424,15 @@ fun TodayScreen(
                                 if (!goalMet && hasElapsedStudy) {
                                     SecondaryButton("سجّل ما درست", onClick = { showReview = true }, modifier = Modifier.fillMaxWidth())
                                 }
-                                if (currentStage.dawnEpochMs != null) WaitCountdownText(
-                                    targetEpochMs = currentStage.dawnEpochMs,
-                                    prefix = "أول محطة غداً بعد ",
-                                    accent = SixthPalette.TextSecondary,
-                                ) else Text("غداً يوم راحة", style = SixthType.Meta, color = SixthPalette.Cyan)
+                                if (currentStage.dawnEpochMs != null) {
+                                    val dawn = TimeFormat.bidiLtr(TimeFormat.formatClock(currentStage.dawnEpochMs))
+                                    Text("أول موعد غداً $dawn", style = SixthType.Meta, color = SixthPalette.TextSecondary)
+                                    TextButton(onClick = { showTomorrow = true }) {
+                                        Text(if (state.tomorrowPlan?.date == today.plusDays(1).toString())
+                                            "راجع جدول الغد" else "جهّز أول خطوة للغد",
+                                            style = SixthType.Body, color = SixthPalette.Cyan)
+                                    }
+                                } else Text("غداً يوم راحة", style = SixthType.Meta, color = SixthPalette.Cyan)
                             }
                         }
                     }

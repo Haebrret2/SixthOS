@@ -148,7 +148,7 @@ fun DisciplineScreen(
             ) {
                 if (!showHabits) {
                     item(key = "history_7days_card") { StudyWeekCard(state, nowMinute, actions) }
-                    item(key = "focus_level_hero") {
+                    if (state.showStudyRewards) item(key = "focus_level_hero") {
                         Level1Card(contentPadding = PaddingValues(16.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {

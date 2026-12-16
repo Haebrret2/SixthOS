@@ -4,9 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +28,14 @@ import androidx.compose.material.icons.automirrored.rounded.EventNote
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.Calculate
+import androidx.compose.material.icons.rounded.Science
+import androidx.compose.material.icons.rounded.Biotech
+import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.HistoryEdu
+import androidx.compose.material.icons.rounded.Mosque
+import com.sixthos.app.ui.components.OpenBook
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
@@ -41,7 +47,6 @@ import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
@@ -61,8 +66,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
@@ -152,7 +155,7 @@ fun CurriculumScreen(
             modifier = Modifier.fillMaxSize(),
         ) {
             Column(
-                modifier = Modifier.padding(horizontal = 22.dp, vertical = 10.dp),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
             ScreenHeader(
@@ -178,10 +181,9 @@ fun CurriculumScreen(
         if (activeTab == 0) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 6.dp, bottom = 96.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                // Unified Monochrome Progress Hero with Ring + Clean Divided Stat Row
                 item(key = "curriculum_hero") {
                     HeroSpecularCard(accent = SixthPalette.Blue, contentPadding = PaddingValues(16.dp)) {
                         if (state.midYearLectureIds.isNotEmpty()) {
@@ -194,12 +196,12 @@ fun CurriculumScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(18.dp),
                         ) {
-                            ProgressRingBadge(percent = metrics.percent, accent = SixthPalette.Blue)
                             Column(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                Text(if (selection != null) "مطلوب نصف السنة" else "المنهج الكامل", style = SixthType.Micro)
+                                Text(if (selection != null) "مطلوب نصف السنة" else "المنهج الكامل",
+                                    style = SixthType.Meta, color = SixthPalette.Amber)
                                 Text(
                                     text = "${metrics.done} من ${metrics.total} محاضرة",
                                     style = SixthType.SectionTitle,
@@ -211,50 +213,23 @@ fun CurriculumScreen(
                                         style = SixthType.Meta, color = SixthPalette.Cyan)
                                 }
                             }
+                            OpenBook()
                         }
-
-                        Spacer(Modifier.height(16.dp))
-                        HorizontalDivider(thickness = 0.75.dp, color = SixthPalette.HairlineBorder)
-                        Spacer(Modifier.height(14.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Text("ساعات الفيديو المتبقية", style = SixthType.Micro)
-                                Text(
-                                    text = TimeFormat.formatHoursDecimal(metrics.remainingVideoMin),
-                                    style = SixthType.SectionTitle,
-                                    color = SixthPalette.TextPrimary,
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .width(1.dp)
-                                    .height(34.dp)
-                                    .background(SixthPalette.HairlineBorder),
-                            )
-                            Spacer(Modifier.width(16.dp))
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Text("وقت الدراسة التقديري", style = SixthType.Micro)
-                                Text(
-                                    text = TimeFormat.formatHoursDecimal(metrics.remainingWeightedMin),
-                                    style = SixthType.SectionTitle,
-                                    color = SixthPalette.Blue,
-                                )
-                            }
+                        val totalMinutes = visibleSubjects.sumOf { subject ->
+                            CurriculumPlan.lectures(state, subject, selection).sumOf { it.minutes }
                         }
-                        Spacer(Modifier.height(6.dp))
-                        Text("يشمل التقدير وقت الحلّ باليد للمواد العلمية.", style = SixthType.Micro)
+                        if (totalMinutes > 0) {
+                            val completed = totalMinutes - metrics.remainingVideoMin
+                            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(if (completed == 0) "تقدّم الفيديو" else "تقدّم الفيديو · ${TimeFormat.formatDurationAr(completed)}",
+                                    style = SixthType.Micro, modifier = Modifier.weight(1f))
+                                Text(TimeFormat.formatPercent((100L * completed / totalMinutes).toInt()),
+                                    style = SixthType.Meta, color = SixthPalette.Emerald)
+                            }
+                            AnimatedProgressTrack(completed.toFloat() / totalMinutes, SixthPalette.Emerald, height = 6.dp)
+                        }
                         if (metrics.total == 0) Text("لا توجد محاضرات ظاهرة في اختيارك. عدّل المطلوب أو افتح كل المنهج.", style = SixthType.Meta)
-                        PlanCapacity(state, today, metrics.remainingWeightedMin)
+                        PlanCapacity(state, today, metrics.remainingWeightedMin, metrics.remainingVideoMin)
                     }
                 }
 
@@ -359,7 +334,6 @@ fun CurriculumScreen(
                 items(visibleSubjects, key = { "subj_${it.id}" }) { subject ->
                     val visibleLecs = CurriculumPlan.lectures(state, subject, selection)
                     val doneCount = visibleLecs.count { state.curriculum[it.id]?.done == true }
-                    val progressFrac = if (visibleLecs.isEmpty()) 0f else doneCount.toFloat() / visibleLecs.size.toFloat()
                     val remVideo = visibleLecs.sumOf { CurriculumPlan.remaining(state, it) }
                     val remActual = (remVideo * subject.multiplier).roundToInt()
                     val firstUndone = visibleLecs.firstOrNull {
@@ -382,7 +356,16 @@ fun CurriculumScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            SquircleIconBadge(icon = Icons.Rounded.AutoStories, accent = accent)
+                            SquircleIconBadge(icon = when (subject.id) {
+                                "math" -> Icons.Rounded.Calculate
+                                "phys" -> Icons.Rounded.Bolt
+                                "chem" -> Icons.Rounded.Science
+                                "bio" -> Icons.Rounded.Biotech
+                                "ar" -> Icons.Rounded.HistoryEdu
+                                "en" -> Icons.Rounded.Translate
+                                "isl" -> Icons.Rounded.Mosque
+                                else -> Icons.Rounded.AutoStories
+                            }, accent = androidx.compose.ui.graphics.lerp(accent, Color.White, .26f))
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -407,13 +390,17 @@ fun CurriculumScreen(
                         }
 
                         Spacer(Modifier.height(12.dp))
-                        // Animated subject progress bar
-                        AnimatedProgressTrack(
-                            progress = progressFrac,
-                            accent = if (doneCount == visibleLecs.size) SixthPalette.Emerald else accent,
-                            height = 4.5.dp,
-                            trackColor = SixthPalette.SurfaceElevated,
-                        )
+                        // One segment per lecture. The partial fill follows the user's bookmark.
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                            for (lecture in visibleLecs) {
+                                val fraction = 1f - CurriculumPlan.remaining(state, lecture).toFloat() / lecture.minutes.coerceAtLeast(1)
+                                androidx.compose.runtime.key(lecture.id) {
+                                    AnimatedProgressTrack(progress = fraction, modifier = Modifier.weight(1f),
+                                        accent = if (fraction >= 1f) SixthPalette.Emerald else SixthPalette.Cyan,
+                                        height = 5.dp, trackColor = SixthPalette.SurfaceElevated)
+                                }
+                            }
+                        }
 
                         if (!isExpanded && firstUndone != null) {
                             Spacer(Modifier.height(12.dp))
@@ -575,7 +562,7 @@ fun CurriculumScreen(
 
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 6.dp, bottom = 96.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 item(key = "mistake_controls") {
@@ -793,42 +780,6 @@ fun CurriculumScreen(
             },
             onDismiss = { deletingMistake = null },
             isDestructive = true,
-        )
-    }
-}
-
-@Composable
-private fun ProgressRingBadge(percent: Int, accent: Color) {
-    val sweep by animateFloatAsState(
-        targetValue = (percent.coerceIn(0, 100) / 100f) * 360f,
-        animationSpec = spring(dampingRatio = 0.82f, stiffness = 220f),
-        label = "ringSweep",
-    )
-    Box(modifier = Modifier.size(86.dp), contentAlignment = Alignment.Center) {
-        Canvas(modifier = Modifier.size(86.dp)) {
-            val stroke = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round)
-            drawCircle(
-                brush = androidx.compose.ui.graphics.Brush.radialGradient(
-                    colors = listOf(accent.copy(alpha = 0.10f), Color.Transparent),
-                    radius = size.minDimension / 2f,
-                ),
-            )
-            drawArc(Color(0xFF202533), -90f, 360f, false, style = stroke)
-            if (sweep > 0.5f) {
-                drawArc(
-                    color = accent.copy(alpha = 0.22f),
-                    startAngle = -90f,
-                    sweepAngle = sweep,
-                    useCenter = false,
-                    style = Stroke(width = 12.dp.toPx(), cap = StrokeCap.Round),
-                )
-                drawArc(accent, -90f, sweep, false, style = stroke)
-            }
-        }
-        Text(
-            text = TimeFormat.formatPercent(percent),
-            style = SixthType.SectionTitle,
-            color = SixthPalette.TextPrimary,
         )
     }
 }

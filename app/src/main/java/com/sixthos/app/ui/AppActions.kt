@@ -127,7 +127,7 @@ class AppActions(
         if (outcome.result == CompleteResult.NOT_FOUND) changedStation()
         if (outcome.result == CompleteResult.OK) {
             rescheduleAll()
-            if (outcome.win == null) onShowMessage("أحسنت! +${outcome.xpGained} نقطة تركيز")
+            if (outcome.state.showStudyRewards && outcome.win == null) onShowMessage("أحسنت! +${outcome.xpGained} نقطة تركيز")
         }
         return outcome
     }
@@ -228,6 +228,10 @@ class AppActions(
     fun setTemplateOverride(override: TemplateOverride) {
         Repository.update { StateEngine.changeTemplate(it, override, NetworkClock.today()) }
         syncWithClock()
+    }
+
+    fun setStudyRewards(enabled: Boolean) {
+        Repository.update { it.copy(showStudyRewards = enabled) }
     }
 
     fun setKeepScheduledBreaks(enabled: Boolean) {

@@ -25,19 +25,31 @@ import com.sixthos.app.ui.theme.SixthType
 import java.time.LocalDate
 
 @Composable
-internal fun PlanCapacity(state: AppState, today: LocalDate, remainingMin: Int) {
-    if (today >= Seed.MID_YEAR_EXAM_DATE || remainingMin == 0) return
+internal fun PlanCapacity(state: AppState, today: LocalDate, remainingMin: Int, videoMin: Int) {
+    if (remainingMin == 0) return
     var expanded by rememberSaveable { mutableStateOf(false) }
     Spacer(Modifier.height(8.dp))
     Row(
         Modifier.fillMaxWidth().tactileClickable { expanded = !expanded }.heightIn(min = 44.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("كم يتّسع الجدول قبل نصف السنة؟", style = SixthType.Meta, color = SixthPalette.Cyan,
+        Text(if (today < Seed.MID_YEAR_EXAM_DATE) "الوقت المتبقي وسعة الجدول" else "وقت الدراسة المتبقي", style = SixthType.Meta, color = SixthPalette.Cyan,
             modifier = Modifier.weight(1f))
         Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = SixthPalette.Cyan)
     }
     if (!expanded) return
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text("الفيديو المتبقي", style = SixthType.Micro)
+            Text(TimeFormat.formatHoursDecimal(videoMin), style = SixthType.SectionTitle)
+        }
+        Column(Modifier.weight(1f)) {
+            Text("مع الحلّ باليد", style = SixthType.Micro)
+            Text(TimeFormat.formatHoursDecimal(remainingMin), style = SixthType.SectionTitle, color = SixthPalette.Blue)
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+    if (today >= Seed.MID_YEAR_EXAM_DATE) return
     val days = CurriculumPlan.availableDays(state, today)
     if (days == null) {
         Text("حدّد تواريخ الامتحانات حتى نحسب أيام المراجعة.", style = SixthType.Meta)
