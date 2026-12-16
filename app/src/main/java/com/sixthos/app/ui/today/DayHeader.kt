@@ -38,6 +38,7 @@ internal fun DayHeader(
     onReplan: () -> Unit,
     onSettings: () -> Unit,
     onSync: () -> Unit,
+    onCheckAlarms: (() -> Unit)? = null,
 ) {
     val color = when (tier) {
         DayTier.TIER_C -> SixthPalette.Emerald
@@ -53,18 +54,24 @@ internal fun DayHeader(
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Column(Modifier.weight(1f)) {
                 Text(TimeFormat.DAY_NAMES[today.dayOfWeek].orEmpty(), style = SixthType.Body)
                 Text(TimeFormat.formatArabicDate(today).substringAfter("، "), style = SixthType.Micro)
             }
             LiveSyncedClockPill(onSyncedTap = onSync)
+            if (onCheckAlarms != null) IconButton(onClick = onCheckAlarms, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Rounded.NotificationsActive, "راجع أذونات المنبّهات", tint = SixthPalette.Amber,
+                    modifier = Modifier.size(21.dp))
+            }
             IconButton(onClick = onSettings, modifier = Modifier.size(44.dp)) {
                 Icon(Icons.Rounded.Settings, "الإعدادات", tint = SixthPalette.TextSecondary, modifier = Modifier.size(21.dp))
             }
         }
-        Row(
+        if (goal == 0) {
+            Text("اليوم بلا كتل دراسية", style = SixthType.Meta, color = SixthPalette.Cyan)
+        } else Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -110,20 +117,24 @@ internal fun DayHeader(
 }
 
 @Composable
-internal fun DayTools(review: () -> Unit, schedule: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        for (item in listOf(
-            Triple(Icons.Rounded.History, "سجلّ الدراسة", review),
+internal fun DayTools(review: () -> Unit, schedule: () -> Unit, tomorrow: () -> Unit, planned: Boolean) {
+    Row(Modifier.fillMaxWidth().padding(top = 5.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        for ((index, item) in listOf(
             Triple(Icons.AutoMirrored.Rounded.FormatListBulleted, "جدول اليوم", schedule),
-        )) {
+            Triple(if (planned) Icons.Rounded.EventAvailable else Icons.Rounded.EditCalendar, "جدول الغد", tomorrow),
+            Triple(Icons.Rounded.History, "سجلّ الدراسة", review),
+        ).withIndex()) {
+            val shape = RoundedCornerShape(16.dp)
+            val color = if (index != 1) SixthPalette.TextSecondary else if (planned) SixthPalette.Emerald else SixthPalette.Cyan
             Row(
-                Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).tactileClickable(onClick = item.third)
-                    .heightIn(min = 48.dp).padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+                Modifier.weight(1f).clip(shape)
+                    .background(if (index == 1) color.copy(alpha = .1f) else SixthPalette.Level1Card)
+                    .border(.8.dp, if (index == 1) color.copy(alpha = .3f) else SixthPalette.HairlineBorder, shape)
+                    .tactileClickable(onClick = item.third).heightIn(min = 48.dp).padding(horizontal = 3.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
             ) {
-                Icon(item.first, null, tint = SixthPalette.Cyan, modifier = Modifier.size(18.dp))
-                Text(item.second, style = SixthType.Meta)
+                Icon(item.first, if (index == 1 && planned) "لديك جدول مخصّص" else null, tint = color, modifier = Modifier.size(17.dp))
+                Text(item.second, style = SixthType.Micro, color = if (index == 1) color else SixthPalette.TextPrimary)
             }
         }
     }

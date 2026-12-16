@@ -89,7 +89,7 @@ fun ZenDeskOverlay(
     val context = LocalContext.current
     val view = LocalView.current
     val haptics = rememberHaptics()
-    val accent = CategoryVisuals.accent(task.category)
+    val accent = if (task.category == TaskCategory.STUDY) SixthPalette.Emerald else CategoryVisuals.accent(task.category)
     val linked = progress.linkedLectureId?.let { Seed.findLecture(it) }
 
     // Keep screen awake while studying at the desk with pen and paper
@@ -214,7 +214,7 @@ fun ZenDeskOverlay(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                text = task.title,
+                                text = stageTitle(task),
                                 style = SixthType.ScreenTitle,
                                 textAlign = TextAlign.Center,
                             )

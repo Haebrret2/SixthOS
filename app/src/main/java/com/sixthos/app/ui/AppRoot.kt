@@ -62,6 +62,7 @@ import com.sixthos.app.data.Repository
 import com.sixthos.app.data.SaveStatus
 import com.sixthos.app.data.TimerMode
 import com.sixthos.app.domain.StateEngine
+import com.sixthos.app.domain.StudyCompanion
 import com.sixthos.app.domain.TimeFormat
 import com.sixthos.app.ui.alarms.AlarmsScreen
 import com.sixthos.app.ui.components.CategoryVisuals
@@ -179,7 +180,7 @@ fun AppRoot(openTodaySignal: Int = 0) {
                     }
                     if (activeTask != null) {
                         FloatingMiniTimerPill(
-                            title = activeTask.title,
+                            title = com.sixthos.app.ui.today.stageTitle(activeTask),
                             timer = activeTimer,
                             accent = CategoryVisuals.accent(activeTask.category),
                             icon = CategoryVisuals.icon(activeTask.category),
@@ -221,11 +222,11 @@ fun AppRoot(openTodaySignal: Int = 0) {
                     for (tab in AppTab.entries) {
                         val selected = tab == currentTab
                         val pillBg by animateColorAsState(
-                            targetValue = if (selected) SixthPalette.Blue.copy(alpha = 0.17f) else Color.Transparent,
+                            targetValue = if (selected) SixthPalette.Emerald.copy(alpha = 0.14f) else Color.Transparent,
                             label = "navPillBg",
                         )
                         val fg by animateColorAsState(
-                            targetValue = if (selected) SixthPalette.Blue else SixthPalette.TextMuted,
+                            targetValue = if (selected) SixthPalette.Emerald else SixthPalette.TextMuted,
                             label = "navFg",
                         )
                         Column(
@@ -249,7 +250,7 @@ fun AppRoot(openTodaySignal: Int = 0) {
                                     .background(pillBg)
                                     .border(
                                         0.8.dp,
-                                        if (selected) SixthPalette.Blue.copy(alpha = 0.32f) else Color.Transparent,
+                                        if (selected) SixthPalette.Emerald.copy(alpha = 0.30f) else Color.Transparent,
                                         CircleShape,
                                     ),
                                 contentAlignment = Alignment.Center,
@@ -339,11 +340,15 @@ fun FloatingMiniTimerPill(
     onOpenZen: () -> Unit,
 ) {
     val isPaused = timer.pausedAtMs != null
-    val nowMs by rememberTickerMs(enabled = !isPaused, periodMs = 500L)
+    val nowMs by androidx.compose.runtime.key(timer.firstFiveEndMs, timer.pausedAtMs) {
+        rememberTickerMs(enabled = !isPaused, periodMs = 500L)
+    }
     val effectiveNow = timer.pausedAtMs ?: nowMs
-    val targetEnd = if (timer.mode == TimerMode.POMODORO) minOf(timer.blockEndMs, timer.pomoPhaseEndMs) else timer.blockEndMs
+    val intro = StudyCompanion.introEnd(timer, effectiveNow)
+    val targetEnd = intro ?: timer.nextBoundaryMs
     val remText = TimeFormat.formatCountdown(targetEnd - effectiveNow)
     val totalSpanMs = when {
+        intro != null -> StudyCompanion.FIRST_FIVE_MS
         timer.mode == TimerMode.MICRO_15 -> (timer.blockEndMs - timer.startedAtMs).coerceAtLeast(StateEngine.MICRO_15_MS)
         timer.mode == TimerMode.POMODORO && timer.pomoPhase == PomoPhase.REST -> StateEngine.POMO_REST_MS
         timer.mode == TimerMode.POMODORO -> StateEngine.POMO_WORK_MS
@@ -370,7 +375,7 @@ fun FloatingMiniTimerPill(
             Column(modifier = Modifier.weight(1f)) {
                 Text(title.substringAfter(": "), style = SixthType.Micro, color = SixthPalette.TextPrimary)
                 Text(
-                    text = if (isPaused) "متوقف مؤقتاً · $remText" else "جارية الآن · $remText",
+                    text = if (isPaused) "متوقف مؤقتاً · $remText" else if (intro != null) "أول خمس دقائق · $remText" else "جارية الآن · $remText",
                     style = SixthType.Micro,
                     color = accent,
                 )

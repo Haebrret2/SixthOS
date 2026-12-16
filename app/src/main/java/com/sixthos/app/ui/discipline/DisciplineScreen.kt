@@ -26,7 +26,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Lock
@@ -42,6 +41,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.lazy.rememberLazyListState
+import com.sixthos.app.ui.components.StarSeal
+import com.sixthos.app.ui.components.SegmentedPillBar
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,7 +69,6 @@ import com.sixthos.app.ui.components.AnimatedMetricText
 import com.sixthos.app.ui.components.AnimatedProgressTrack
 import com.sixthos.app.ui.components.AtmosphericBackdrop
 import com.sixthos.app.ui.components.ConfirmActionDialog
-import com.sixthos.app.ui.components.HeroSpecularCard
 import com.sixthos.app.ui.components.Level1Card
 import com.sixthos.app.ui.components.PrimaryButton
 import com.sixthos.app.ui.components.ScreenHeader
@@ -123,442 +125,438 @@ fun DisciplineScreen(
     var showHighAbsenceWarning by remember { mutableStateOf(false) }
     var showEditAbsenceSheet by remember { mutableStateOf(false) }
 
-    AtmosphericBackdrop(accent = SixthPalette.Amber) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 10.dp, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            item(key = "disc_header") {
+    var showHabits by rememberSaveable { mutableStateOf(false) }
+    val weekScroll = rememberLazyListState()
+    val habitsScroll = rememberLazyListState()
+    AtmosphericBackdrop(accent = if (showHabits) SixthPalette.Emerald else SixthPalette.Violet) {
+        Column(Modifier.fillMaxSize()) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 ScreenHeader(
-                    kicker = "بناء العادات والالتزام",
+                    kicker = TimeFormat.formatArabicDate(today),
                     title = "عاداتك وتقدّمك",
                     subtitle = "",
                     onOpenSettings = onOpenSettings,
                 )
+                SegmentedPillBar(listOf(false to "أسبوعي", true to "العادات والغياب"),
+                    showHabits, onSelect = { showHabits = it }, accent = SixthPalette.Emerald)
             }
-
-            // Gamification Focus Level & XP Hero Card
-            item(key = "focus_level_hero") {
-                HeroSpecularCard(accent = SixthPalette.Amber) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                state = if (showHabits) habitsScroll else weekScroll,
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                if (!showHabits) {
+                    item(key = "history_7days_card") { StudyWeekCard(state, nowMinute, actions) }
+                    if (state.showStudyRewards) item(key = "focus_level_hero") {
+                        Level1Card(contentPadding = PaddingValues(16.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                StarSeal(Modifier.size(48.dp), SixthPalette.Amber)
+                                Column(Modifier.weight(1f)) {
+                                    Text("المستوى ${level.level} · ${level.titleAr}", style = SixthType.CardTitle)
+                                    Text("${level.currentXp} نقطة · اليوم +${state.focusXpToday}", style = SixthType.Meta)
+                                }
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            AnimatedProgressTrack(level.progress, SixthPalette.Amber, height = 6.dp)
+                            Spacer(Modifier.height(7.dp))
+                            Text(if (level.nextLevelXp > level.currentXp)
+                                "باقي ${level.nextLevelXp - level.currentXp} نقطة للمستوى التالي" else "وصلت لأعلى مستوى",
+                                style = SixthType.Micro)
+                        }
+                    }
+                    item(key = "week_legend") {
+                        Text("النجمة الخضراء ليوم دراسة، والذهبية عند تحقيق الهدف. يوم العودة هو يوم أنجزت فيه كتلة بعد موعد دراسي فات أو تخطّيته. الدائرة الفارغة تعني أن ما عندنا إنجاز مسجّل.",
+                            style = SixthType.Micro, modifier = Modifier.padding(horizontal = 6.dp))
+                    }
+                    return@LazyColumn
+                }
+                // Clean 2-Tile Summary Row: Calm Mind Streak + School Absence Guard (NO workout clutter!)
+                item(key = "bento_grid") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            SquircleIconBadge(
-                                icon = Icons.Rounded.Bolt,
-                                accent = SixthPalette.Amber,
-                                size = 42.dp,
-                                iconSize = 22.dp,
-                            )
+                        // Tile 1: الصفاء الذهني
+                        BentoTile(modifier = Modifier.weight(1f)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                SquircleIconBadge(icon = Icons.Rounded.LocalFireDepartment, accent = SixthPalette.Amber, size = 34.dp, iconSize = 18.dp)
+                                Text("الصفاء الذهني", style = SixthType.Micro)
+                            }
+                            Spacer(Modifier.height(14.dp))
                             Column {
-                                Text("المستوى ${level.level} · ${level.titleAr}", style = SixthType.SectionTitle)
-                                Text("اليوم +${state.focusXpToday} نقطة · الإجمالي ${state.focusXp}", style = SixthType.Micro)
+                                AnimatedMetricText(value = "${state.streak.current} يوم", style = SixthType.BentoKpi)
+                                Text("الأفضل: ${state.streak.best} يوم", style = SixthType.Micro, color = SixthPalette.TextMuted)
+                            }
+                        }
+
+                        // Tile 2: رصيد الغياب
+                        BentoTile(modifier = Modifier.weight(1f)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                SquircleIconBadge(icon = Icons.Rounded.School, accent = absenceAccent, size = 34.dp, iconSize = 18.dp)
+                                MiniDangerMeter(used = state.absence.daysUsed, max = state.absence.maxDays, accent = absenceAccent)
+                            }
+                            Spacer(Modifier.height(14.dp))
+                            Column {
+                                AnimatedMetricText(
+                                    value = TimeFormat.bidiLtr("${state.absence.daysUsed}/${state.absence.maxDays}"),
+                                    style = SixthType.BentoKpi,
+                                    color = if (state.absence.daysUsed >= 18) SixthPalette.Rose else SixthPalette.TextPrimary,
+                                )
+                                Text("متبقٍ $absenceRemaining يوم", style = SixthType.Micro, color = SixthPalette.TextMuted)
                             }
                         }
                     }
-                    Spacer(Modifier.height(14.dp))
-                    AnimatedProgressTrack(
-                        progress = level.progress.coerceAtLeast(0.04f),
-                        accent = SixthPalette.Amber,
-                        height = 6.dp,
-                    )
                 }
-            }
 
-            item(key = "history_7days_card") {
-                StudyWeekCard(state, nowMinute, actions)
-            }
-
-            // Clean 2-Tile Summary Row: Calm Mind Streak + School Absence Guard (NO workout clutter!)
-            item(key = "bento_grid") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    // Tile 1: الصفاء الذهني
-                    BentoTile(modifier = Modifier.weight(1f)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            SquircleIconBadge(icon = Icons.Rounded.LocalFireDepartment, accent = SixthPalette.Amber, size = 34.dp, iconSize = 18.dp)
-                            Text("الصفاء الذهني", style = SixthType.Micro)
-                        }
-                        Spacer(Modifier.height(14.dp))
-                        Column {
-                            AnimatedMetricText(value = "${state.streak.current} يوم", style = SixthType.BentoKpi)
-                            Text("الأفضل: ${state.streak.best} يوم", style = SixthType.Micro, color = SixthPalette.TextMuted)
-                        }
-                    }
-
-                    // Tile 2: رصيد الغياب
-                    BentoTile(modifier = Modifier.weight(1f)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            SquircleIconBadge(icon = Icons.Rounded.School, accent = absenceAccent, size = 34.dp, iconSize = 18.dp)
-                            MiniDangerMeter(used = state.absence.daysUsed, max = state.absence.maxDays, accent = absenceAccent)
-                        }
-                        Spacer(Modifier.height(14.dp))
-                        Column {
-                            AnimatedMetricText(
-                                value = TimeFormat.bidiLtr("${state.absence.daysUsed}/${state.absence.maxDays}"),
-                                style = SixthType.BentoKpi,
-                                color = if (state.absence.daysUsed >= 18) SixthPalette.Rose else SixthPalette.TextPrimary,
-                            )
-                            Text("متبقٍ $absenceRemaining يوم", style = SixthType.Micro, color = SixthPalette.TextMuted)
-                        }
-                    }
-                }
-            }
-
-        if (state.streak.resetNotice) {
-            item(key = "streak_reset_notice") {
-                Level1Card(contentPadding = PaddingValues(14.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        SquircleIconBadge(icon = Icons.Rounded.Spa, accent = SixthPalette.Emerald, size = 34.dp, iconSize = 18.dp)
-                        Text(
-                            text = "العبرة بالاستمرار لا بالكمال. يومك الجديد يبدأ الآن.",
-                            style = SixthType.Meta,
-                            color = SixthPalette.TextPrimary,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(onClick = { actions.dismissStreakNotice() }) {
-                            Text("حسناً", style = SixthType.Micro, color = SixthPalette.Emerald)
-                        }
-                    }
-                }
-            }
-        }
-
-        // Calm-Mind 4 Pillars: Relapse-Only Button + Automatic Daily Achievement per Pillar!
-        item(key = "calm_mind_card") {
-            Level1Card {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    SquircleIconBadge(icon = Icons.Rounded.LocalFireDepartment, accent = SixthPalette.Amber)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("أركان الصفاء الذهني", style = SixthType.CardTitle)
-                        Text(
-                            text = "يكمل اليوم تلقائياً كيوم إنجاز لكل ركن لا تضغط فيه «انتكاسة»",
-                            style = SixthType.Micro,
-                        )
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Seed.STREAK_PILLARS.forEachIndexed { idx, pillar ->
-                        val pStreak = state.streak.pillarStreaks.getOrElse(idx) { 0 }
-                        val relapsed = state.streak.relapsedToday.getOrElse(idx) { false }
-                        val bg by animateColorAsState(
-                            targetValue = if (relapsed) SixthPalette.Rose.copy(alpha = 0.10f) else SixthPalette.RecessedSurface,
-                            label = "pillarBg",
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(bg)
-                                .border(
-                                    0.8.dp,
-                                    if (relapsed) SixthPalette.Rose.copy(alpha = 0.35f) else SixthPalette.HairlineMuted,
-                                    RoundedCornerShape(14.dp),
+                if (state.streak.resetNotice) {
+                    item(key = "streak_reset_notice") {
+                        Level1Card(contentPadding = PaddingValues(14.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                SquircleIconBadge(icon = Icons.Rounded.Spa, accent = SixthPalette.Emerald, size = 34.dp, iconSize = 18.dp)
+                                Text(
+                                    text = "العبرة بالاستمرار لا بالكمال. يومك الجديد يبدأ الآن.",
+                                    style = SixthType.Meta,
+                                    color = SixthPalette.TextPrimary,
+                                    modifier = Modifier.weight(1f),
                                 )
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                TextButton(onClick = { actions.dismissStreakNotice() }) {
+                                    Text("حسناً", style = SixthType.Micro, color = SixthPalette.Emerald)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Calm-Mind 4 Pillars: Relapse-Only Button + Automatic Daily Achievement per Pillar!
+                item(key = "calm_mind_card") {
+                    Level1Card {
+                        Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(3.dp),
-                            ) {
+                            SquircleIconBadge(icon = Icons.Rounded.LocalFireDepartment, accent = SixthPalette.Amber)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("أركان الصفاء الذهني", style = SixthType.CardTitle)
                                 Text(
-                                    text = pillar,
-                                    style = SixthType.Body,
-                                    color = if (relapsed) SixthPalette.TextSecondary else SixthPalette.TextPrimary,
+                                    text = "يكمل اليوم تلقائياً كيوم إنجاز لكل ركن لا تضغط فيه «انتكاسة»",
+                                    style = SixthType.Micro,
                                 )
-                                Text(
-                                    text = if (relapsed) {
-                                        "انتكاسة اليوم · يعود العد غداً"
+                            }
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Seed.STREAK_PILLARS.forEachIndexed { idx, pillar ->
+                                val pStreak = state.streak.pillarStreaks.getOrElse(idx) { 0 }
+                                val relapsed = state.streak.relapsedToday.getOrElse(idx) { false }
+                                val bg by animateColorAsState(
+                                    targetValue = if (relapsed) SixthPalette.Rose.copy(alpha = 0.10f) else SixthPalette.RecessedSurface,
+                                    label = "pillarBg",
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(bg)
+                                        .border(
+                                            0.8.dp,
+                                            if (relapsed) SixthPalette.Rose.copy(alpha = 0.35f) else SixthPalette.HairlineMuted,
+                                            RoundedCornerShape(14.dp),
+                                        )
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                                    ) {
+                                        Text(
+                                            text = pillar,
+                                            style = SixthType.Body,
+                                            color = if (relapsed) SixthPalette.TextSecondary else SixthPalette.TextPrimary,
+                                        )
+                                        Text(
+                                            text = if (relapsed) {
+                                                "انتكاسة اليوم · يعود العد غداً"
+                                            } else {
+                                                "$pStreak يوم إنجاز · مستمر اليوم ✓"
+                                            },
+                                            style = SixthType.Micro,
+                                            color = if (relapsed) SixthPalette.Rose else SixthPalette.Emerald,
+                                        )
+                                    }
+                                    if (relapsed) {
+                                        TextButton(
+                                            onClick = {
+                                                haptics.tick()
+                                                actions.undoRelapsePillar(idx)
+                                            },
+                                        ) {
+                                            Text("تراجع", style = SixthType.Micro, color = SixthPalette.TextSecondary)
+                                        }
                                     } else {
-                                        "$pStreak يوم إنجاز · مستمر اليوم ✓"
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(SixthPalette.Rose.copy(alpha = 0.14f))
+                                                .border(0.8.dp, SixthPalette.Rose.copy(alpha = 0.40f), RoundedCornerShape(10.dp))
+                                                .tactileClickable {
+                                                    haptics.tick()
+                                                    pendingRelapsePillarIdx = idx
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                                        ) {
+                                            Text("انتكاسة", style = SixthType.Micro, color = SixthPalette.Rose)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Absence Guard Card with Sleek 4-Segment Capsule Progress Bar
+                item(key = "absence_guard_card") {
+                    Level1Card {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                SquircleIconBadge(icon = Icons.Rounded.School, accent = absenceAccent)
+                                Column {
+                                    Text("حارس الغيابات المدرسي", style = SixthType.CardTitle)
+                                    Text("قانون التربية العراقي · 26 يوماً = رسوب", style = SixthType.Micro)
+                                }
+                            }
+                            IconButton(onClick = { showEditAbsenceSheet = true }) {
+                                Icon(Icons.Rounded.Edit, contentDescription = "تعديل", tint = SixthPalette.TextSecondary, modifier = Modifier.size(18.dp))
+                            }
+                        }
+
+                        Spacer(Modifier.height(14.dp))
+
+                        // 4-Segment Partial Lessons Indicator
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(SixthPalette.RecessedSurface)
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("الحصص الفائتة (كل 4 حصص = يوم)", style = SixthType.Meta, color = SixthPalette.TextPrimary)
+                                Text(
+                                    text = TimeFormat.bidiLtr("${state.absence.partialLessons}/4"),
+                                    style = SixthType.Micro,
+                                    color = SixthPalette.Amber,
+                                )
+                            }
+                            PartialLessonDotsIndicator(filled = state.absence.partialLessons)
+                        }
+
+                        Spacer(Modifier.height(14.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            SecondaryButton(
+                                text = "+ حصة",
+                                icon = Icons.Rounded.Add,
+                                iconTint = SixthPalette.Amber,
+                                onClick = {
+                                    haptics.tick()
+                                    actions.addPartialLessonAbsence()
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                            PrimaryButton(
+                                text = "+ يوم غياب",
+                                accent = if (state.absence.daysUsed >= 14) SixthPalette.Rose else SixthPalette.Blue,
+                                onClick = {
+                                    if (state.absence.daysUsed >= 14) {
+                                        showHighAbsenceWarning = true
+                                    } else {
+                                        haptics.confirm()
+                                        actions.addFullDayAbsence()
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+
+                        if (state.absence.log.isNotEmpty()) {
+                            Spacer(Modifier.height(12.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                for (entry in state.absence.log.take(3)) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(SixthPalette.RecessedSurface)
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(entry.note, style = SixthType.Micro, color = SixthPalette.TextPrimary)
+                                        Text(TimeFormat.formatIsoDate(entry.date), style = SixthType.Micro)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Reading Card
+                item(key = "reading_card") {
+                    Level1Card {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                SquircleIconBadge(icon = Icons.AutoMirrored.Rounded.MenuBook, accent = SixthPalette.Pink)
+                                Column {
+                                    Text("قراءة الكتب الهادئة", style = SixthType.CardTitle)
+                                    Text("${state.reading.bookName} · ص ${TimeFormat.fraction(state.reading.currentPage, state.reading.targetPage)}", style = SixthType.Micro)
+                                }
+                            }
+                            IconButton(onClick = { showEditBookSheet = true }) {
+                                Icon(Icons.Rounded.Edit, contentDescription = "تعديل الكتاب", tint = SixthPalette.TextSecondary, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        AnimatedProgressTrack(
+                            progress = readingPercent / 100f,
+                            accent = SixthPalette.Pink,
+                            height = 4.5.dp,
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (readingTask != null) {
+                                SecondaryButton(
+                                    text = "ابدأ 50د",
+                                    icon = Icons.Rounded.PlayArrow,
+                                    iconTint = SixthPalette.Pink,
+                                    onClick = {
+                                        haptics.confirm()
+                                        actions.startTask(readingTask.id, false)
+                                        onJumpToToday()
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            PrimaryButton(
+                                text = "تسجيل جلسة",
+                                accent = SixthPalette.Blue,
+                                onClick = { showLogReadingSheet = true },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (state.reading.logs.isNotEmpty()) {
+                            Spacer(Modifier.height(12.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                for (log in state.reading.logs.take(3)) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(SixthPalette.RecessedSurface)
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text("${log.minutes}د حتى صفحة ${log.toPage}", style = SixthType.Micro, color = SixthPalette.TextPrimary)
+                                        Text(TimeFormat.formatIsoDate(log.date), style = SixthType.Micro)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Cyber Security Card
+                item(key = "cyber_card") {
+                    Level1Card {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            SquircleIconBadge(
+                                icon = if (cyberLocked) Icons.Rounded.Lock else Icons.Rounded.Security,
+                                accent = if (cyberLocked) SixthPalette.Amber else SixthPalette.Cyan,
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("الأمن السيبراني (60د)", style = SixthType.CardTitle)
+                                Text(
+                                    text = if (cyberLocked) {
+                                        "مقفول حتى إتمام الكتل الدراسية (${TimeFormat.fraction(gate.done, gate.total)})"
+                                    } else {
+                                        "مفتوح اليوم · سجّل موضوع جلستك"
                                     },
                                     style = SixthType.Micro,
-                                    color = if (relapsed) SixthPalette.Rose else SixthPalette.Emerald,
+                                    color = if (cyberLocked) SixthPalette.Amber else SixthPalette.Cyan,
                                 )
                             }
-                            if (relapsed) {
-                                TextButton(
-                                    onClick = {
-                                        haptics.tick()
-                                        actions.undoRelapsePillar(idx)
-                                    },
-                                ) {
-                                    Text("تراجع", style = SixthType.Micro, color = SixthPalette.TextSecondary)
+                        }
+                        if (!cyberLocked) {
+                            Spacer(Modifier.height(14.dp))
+                            PrimaryButton(
+                                text = "تسجيل جلسة أمن سيبراني",
+                                onClick = { showLogCyberSheet = true },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        if (state.cyberLogs.isNotEmpty()) {
+                            Spacer(Modifier.height(12.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                for (log in state.cyberLogs.take(3)) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(SixthPalette.RecessedSurface)
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(log.topic, style = SixthType.Micro, color = SixthPalette.TextPrimary, modifier = Modifier.weight(1f))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("${log.minutes}د", style = SixthType.Micro, color = SixthPalette.Cyan)
+                                    }
                                 }
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(SixthPalette.Rose.copy(alpha = 0.14f))
-                                        .border(0.8.dp, SixthPalette.Rose.copy(alpha = 0.40f), RoundedCornerShape(10.dp))
-                                        .tactileClickable {
-                                            haptics.tick()
-                                            pendingRelapsePillarIdx = idx
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                                ) {
-                                    Text("انتكاسة", style = SixthType.Micro, color = SixthPalette.Rose)
-                                }
                             }
                         }
                     }
                 }
+
             }
-        }
-
-        // Absence Guard Card with Sleek 4-Segment Capsule Progress Bar
-        item(key = "absence_guard_card") {
-            Level1Card {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        SquircleIconBadge(icon = Icons.Rounded.School, accent = absenceAccent)
-                        Column {
-                            Text("حارس الغيابات المدرسي", style = SixthType.CardTitle)
-                            Text("قانون التربية العراقي · 26 يوماً = رسوب", style = SixthType.Micro)
-                        }
-                    }
-                    IconButton(onClick = { showEditAbsenceSheet = true }) {
-                        Icon(Icons.Rounded.Edit, contentDescription = "تعديل", tint = SixthPalette.TextSecondary, modifier = Modifier.size(18.dp))
-                    }
-                }
-
-                Spacer(Modifier.height(14.dp))
-
-                // 4-Segment Partial Lessons Indicator
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(SixthPalette.RecessedSurface)
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("الحصص الفائتة (كل 4 حصص = يوم)", style = SixthType.Meta, color = SixthPalette.TextPrimary)
-                        Text(
-                            text = TimeFormat.bidiLtr("${state.absence.partialLessons}/4"),
-                            style = SixthType.Micro,
-                            color = SixthPalette.Amber,
-                        )
-                    }
-                    PartialLessonDotsIndicator(filled = state.absence.partialLessons)
-                }
-
-                Spacer(Modifier.height(14.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    SecondaryButton(
-                        text = "+ حصة",
-                        icon = Icons.Rounded.Add,
-                        iconTint = SixthPalette.Amber,
-                        onClick = {
-                            haptics.tick()
-                            actions.addPartialLessonAbsence()
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                    PrimaryButton(
-                        text = "+ يوم غياب",
-                        accent = if (state.absence.daysUsed >= 14) SixthPalette.Rose else SixthPalette.Blue,
-                        onClick = {
-                            if (state.absence.daysUsed >= 14) {
-                                showHighAbsenceWarning = true
-                            } else {
-                                haptics.confirm()
-                                actions.addFullDayAbsence()
-                            }
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-
-                if (state.absence.log.isNotEmpty()) {
-                    Spacer(Modifier.height(12.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (entry in state.absence.log.take(3)) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(SixthPalette.RecessedSurface)
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(entry.note, style = SixthType.Micro, color = SixthPalette.TextPrimary)
-                                Text(TimeFormat.formatIsoDate(entry.date), style = SixthType.Micro)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Reading Card
-        item(key = "reading_card") {
-            Level1Card {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        SquircleIconBadge(icon = Icons.AutoMirrored.Rounded.MenuBook, accent = SixthPalette.Pink)
-                        Column {
-                            Text("قراءة الكتب الهادئة", style = SixthType.CardTitle)
-                            Text("${state.reading.bookName} · ص ${TimeFormat.fraction(state.reading.currentPage, state.reading.targetPage)}", style = SixthType.Micro)
-                        }
-                    }
-                    IconButton(onClick = { showEditBookSheet = true }) {
-                        Icon(Icons.Rounded.Edit, contentDescription = "تعديل الكتاب", tint = SixthPalette.TextSecondary, modifier = Modifier.size(18.dp))
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                AnimatedProgressTrack(
-                    progress = readingPercent / 100f,
-                    accent = SixthPalette.Pink,
-                    height = 4.5.dp,
-                )
-                Spacer(Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (readingTask != null) {
-                        SecondaryButton(
-                            text = "ابدأ 50د",
-                            icon = Icons.Rounded.PlayArrow,
-                            iconTint = SixthPalette.Pink,
-                            onClick = {
-                                haptics.confirm()
-                                actions.startTask(readingTask.id, false)
-                                onJumpToToday()
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    PrimaryButton(
-                        text = "تسجيل جلسة",
-                        accent = SixthPalette.Blue,
-                        onClick = { showLogReadingSheet = true },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                if (state.reading.logs.isNotEmpty()) {
-                    Spacer(Modifier.height(12.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (log in state.reading.logs.take(3)) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(SixthPalette.RecessedSurface)
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text("${log.minutes}د حتى صفحة ${log.toPage}", style = SixthType.Micro, color = SixthPalette.TextPrimary)
-                                Text(TimeFormat.formatIsoDate(log.date), style = SixthType.Micro)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Cyber Security Card
-        item(key = "cyber_card") {
-            Level1Card {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    SquircleIconBadge(
-                        icon = if (cyberLocked) Icons.Rounded.Lock else Icons.Rounded.Security,
-                        accent = if (cyberLocked) SixthPalette.Amber else SixthPalette.Cyan,
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("الأمن السيبراني (60د)", style = SixthType.CardTitle)
-                        Text(
-                            text = if (cyberLocked) {
-                                "مقفول حتى إتمام الكتل الدراسية (${TimeFormat.fraction(gate.done, gate.total)})"
-                            } else {
-                                "مفتوح اليوم · سجّل موضوع جلستك"
-                            },
-                            style = SixthType.Micro,
-                            color = if (cyberLocked) SixthPalette.Amber else SixthPalette.Cyan,
-                        )
-                    }
-                }
-                if (!cyberLocked) {
-                    Spacer(Modifier.height(14.dp))
-                    PrimaryButton(
-                        text = "تسجيل جلسة أمن سيبراني",
-                        onClick = { showLogCyberSheet = true },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                if (state.cyberLogs.isNotEmpty()) {
-                    Spacer(Modifier.height(12.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (log in state.cyberLogs.take(3)) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(SixthPalette.RecessedSurface)
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(log.topic, style = SixthType.Micro, color = SixthPalette.TextPrimary, modifier = Modifier.weight(1f))
-                                Spacer(Modifier.width(8.dp))
-                                Text("${log.minutes}د", style = SixthType.Micro, color = SixthPalette.Cyan)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
         }
     }
 

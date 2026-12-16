@@ -7,7 +7,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -39,30 +38,6 @@ private fun week(state: AppState, now: LocalDateTime): Map<LocalDate, DayRecord>
             else state.history.lastOrNull { it.date == date.toString() }
         record?.let { date to it }
     }.toMap()
-}
-
-@Composable
-fun StudyWeekCard(state: AppState, now: LocalDateTime, actions: AppActions) {
-    val records = remember(state, now) { week(state, now) }
-    val confirmed = records.values.sumOf { it.studyDone }
-    var reviewDate by remember(now.toLocalDate()) { mutableStateOf<LocalDate?>(null) }
-    Level1Card(contentPadding = PaddingValues(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            SquircleIconBadge(Icons.Rounded.BarChart, SixthPalette.Cyan)
-            Column(Modifier.weight(1f)) {
-                Text("دراستك في آخر ٧ أيام", style = SixthType.CardTitle)
-                Text(if (confirmed == 0) "الكتل المؤكدة من هدف كل يوم" else "مجموع الكتل المؤكّدة هذا الأسبوع · $confirmed",
-                    style = SixthType.Micro)
-            }
-        }
-        Spacer(Modifier.height(14.dp))
-        WeekBars(records, now.toLocalDate(), null) { reviewDate = it }
-        Spacer(Modifier.height(8.dp))
-        Text("«—» تعني أن الدراسة غير مسجّلة. اضغط على يوم لمراجعته.", style = SixthType.Micro)
-    }
-    reviewDate?.let { date ->
-        StudyReviewSheet(state, now, actions, date) { reviewDate = null }
-    }
 }
 
 @Composable
@@ -161,6 +136,7 @@ internal fun StudyReviewContent(state: AppState, now: LocalDateTime, actions: Ap
         if (blocks.isEmpty()) {
             Text(when {
                 record == null -> "لا يوجد سجل لهذا التاريخ."
+                record.studyGoal == 0 -> "لا توجد كتل دراسية مخطّطة لهذا اليوم."
                 record.studyGoal == null -> "السجل القديم يشمل كل المحطات. احتفظنا به كما هو دون تقدير عدد كتل الدراسة."
                 else -> "تظهر الكتلة هنا بعد انتهاء وقتها. يمكنك اختيار يوم سابق من الأعلى."
             }, style = SixthType.Meta)

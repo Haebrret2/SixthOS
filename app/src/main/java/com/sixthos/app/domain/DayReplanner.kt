@@ -29,7 +29,7 @@ object DayReplanner {
 
         val study = base.filter { it.category == TaskCategory.STUDY }
         val done = study.count { state.tasks[it.id]?.status == TaskStatus.DONE }
-        val goal = StateEngine.targetStudyGoalForTier(StateEngine.resolveEffectiveTier(state, date, minute))
+        val goal = StateEngine.studyGoal(state, date, minute)
         if (done >= goal) return state
         val candidates = study.filter { state.tasks[it.id]?.status !in setOf(TaskStatus.DONE, TaskStatus.SKIPPED) }
         val ceiling = minOf(goal, if (minute >= 11 * 60) 2 else 3)

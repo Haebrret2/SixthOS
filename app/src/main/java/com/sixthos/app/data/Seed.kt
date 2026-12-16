@@ -4,6 +4,7 @@ import java.time.LocalDate
 
 object Seed {
     val PLAN_START_DATE: LocalDate = LocalDate.of(2026, 12, 4)
+    val MID_YEAR_STUDY_START: LocalDate = LocalDate.of(2026, 12, 16)
     val MID_YEAR_EXAM_DATE: LocalDate = LocalDate.of(2027, 1, 21)
     val EXAM_WEEK_START: LocalDate = LocalDate.of(2027, 1, 16)
 

@@ -8,6 +8,7 @@ import com.sixthos.app.data.AlarmSetting
 import com.sixthos.app.data.AppState
 import com.sixthos.app.data.CustomAlarm
 import com.sixthos.app.data.DayTier
+import com.sixthos.app.data.DayPlan
 import com.sixthos.app.data.MistakeItem
 import com.sixthos.app.data.MonthExam
 import com.sixthos.app.data.Repository
@@ -23,8 +24,11 @@ import com.sixthos.app.domain.SkipOutcome
 import com.sixthos.app.domain.CurriculumPlan
 import com.sixthos.app.domain.MistakeReview
 import com.sixthos.app.domain.StateEngine
+import com.sixthos.app.domain.StudyCompanion
 import com.sixthos.app.domain.StudyHistory
 import com.sixthos.app.domain.DayReplanner
+import com.sixthos.app.domain.LectureGuide
+import com.sixthos.app.domain.DayPlanner
 import com.sixthos.app.domain.TimeFormat
 import java.time.LocalDate
 import com.sixthos.app.time.NetworkClock
@@ -79,6 +83,18 @@ class AppActions(
         return current
     }
 
+    fun beginFirstFive(shown: ActiveTimer) {
+        var accepted = false
+        Repository.update { state ->
+            StudyCompanion.begin(state, shown, NetworkClock.nowDateTime()).also { accepted = it != state }
+        }
+        // This changes only what is displayed. Leave the existing OS alarm in place.
+        if (!accepted) {
+            syncWithClock()
+            onShowMessage("تغيّر الوقت، تابع من المؤقّت الحالي")
+        }
+    }
+
     fun extendActiveTimer(shown: ActiveTimer, extraMinutes: Int = 10) {
         var extended = false
         val accepted = editVisibleTimer(shown) { state, _ ->
@@ -111,8 +127,7 @@ class AppActions(
         if (outcome.result == CompleteResult.NOT_FOUND) changedStation()
         if (outcome.result == CompleteResult.OK) {
             rescheduleAll()
-            val bonusText = if (outcome.savedMin > 0) " · وفّرت ${outcome.savedMin}د" else ""
-            onShowMessage("أحسنت! +${outcome.xpGained} نقطة تركيز$bonusText")
+            if (outcome.state.showStudyRewards && outcome.win == null) onShowMessage("أحسنت! +${outcome.xpGained} نقطة تركيز")
         }
         return outcome
     }
@@ -170,14 +185,12 @@ class AppActions(
         }
     }
 
-    fun linkLectureToTask(taskId: String, lectureId: String?) {
-        Repository.update { s ->
-            if (StateEngine.isExamPeriodActive(s, NetworkClock.today()) || s.tasks[taskId]?.reviewSubject != null) return@update s
-            val map = s.tasks.toMutableMap()
-            val cur = map[taskId] ?: TaskProgress()
-            map[taskId] = cur.copy(linkedLectureId = lectureId)
-            s.copy(tasks = map)
+    fun linkLectureToTask(shown: ActiveTimer, lectureId: String?) {
+        var changed = false
+        Repository.update { state ->
+            LectureGuide.bind(state, shown, lectureId, NetworkClock.nowDateTime()).also { changed = it != state }
         }
+        if (changed) rescheduleAll() else changedStation()
     }
 
     fun assignLectureToTodayStudyBlock(lectureId: String): TaskDef? {
@@ -195,9 +208,30 @@ class AppActions(
         return target
     }
 
+    fun saveTomorrow(draft: DayPlan): Boolean {
+        var accepted = false
+        Repository.update { state ->
+            val today = NetworkClock.today()
+            if (state.lastActiveDate != today.toString() || DayPlanner.problem(draft, today.plusDays(1)) != null) state
+            else {
+                accepted = true
+                DayPlanner.saveTomorrow(state, today, draft)
+            }
+        }
+        if (accepted) {
+            AlarmScheduler.rescheduleAlarms(appCtx)
+            onShowMessage("حُفظ جدول الغد. يبقى جدول اليوم كما هو.")
+        } else onShowMessage("تغيّر التاريخ أو الموعد. راجع جدول الغد.")
+        return accepted
+    }
+
     fun setTemplateOverride(override: TemplateOverride) {
         Repository.update { StateEngine.changeTemplate(it, override, NetworkClock.today()) }
         syncWithClock()
+    }
+
+    fun setStudyRewards(enabled: Boolean) {
+        Repository.update { it.copy(showStudyRewards = enabled) }
     }
 
     fun setKeepScheduledBreaks(enabled: Boolean) {
@@ -267,6 +301,11 @@ class AppActions(
 
     fun toggleLectureDone(lectureId: String, done: Boolean) {
         Repository.update { s -> StateEngine.toggleLectureDone(s, lectureId, done) }
+    }
+
+    fun setMidYearScope(ids: Set<String>) {
+        Repository.update { CurriculumPlan.setScope(it, ids) }
+        onShowMessage(if (ids.isEmpty()) "اعتمدنا كل المنهج" else "حُفظ المطلوب لنصف السنة")
     }
 
     fun setArabicOptionalIncluded(included: Boolean) {

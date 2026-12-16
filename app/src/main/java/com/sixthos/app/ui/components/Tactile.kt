@@ -140,7 +140,7 @@ fun <T> SegmentedPillBar(
     selected: T,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
-    @Suppress("UNUSED_PARAMETER") accent: Color = SixthPalette.Blue,
+    accent: Color = SixthPalette.Blue,
 ) {
     val haptics = rememberHaptics()
     Row(
@@ -155,15 +155,15 @@ fun <T> SegmentedPillBar(
         for ((key, label) in options) {
             val isSelected = key == selected
             val bg by animateColorAsState(
-                targetValue = if (isSelected) SixthPalette.SurfaceElevated else Color.Transparent,
+                targetValue = if (isSelected) accent.copy(alpha = .16f) else Color.Transparent,
                 label = "segBg",
             )
             val border by animateColorAsState(
-                targetValue = if (isSelected) SixthPalette.HairlineStrong else Color.Transparent,
+                targetValue = if (isSelected) accent.copy(alpha = .33f) else Color.Transparent,
                 label = "segBorder",
             )
             val fg by animateColorAsState(
-                targetValue = if (isSelected) SixthPalette.TextPrimary else SixthPalette.TextSecondary,
+                targetValue = if (isSelected) accent else SixthPalette.TextSecondary,
                 label = "segFg",
             )
             Box(

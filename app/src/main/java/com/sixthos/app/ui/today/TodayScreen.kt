@@ -11,9 +11,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,30 +19,21 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoStories
-import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.OpenInFull
-import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -53,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,13 +59,14 @@ import com.sixthos.app.data.TaskCategory
 import com.sixthos.app.data.TaskDef
 import com.sixthos.app.data.TaskProgress
 import com.sixthos.app.data.TaskStatus
-import com.sixthos.app.data.TimerMode
 import com.sixthos.app.domain.CompleteResult
 import com.sixthos.app.domain.StageState
 import com.sixthos.app.domain.StateEngine
+import com.sixthos.app.domain.StudyCompanion
+import com.sixthos.app.ui.components.StudyWinBanner
 import com.sixthos.app.domain.TimeFormat
 import com.sixthos.app.domain.DayReplanner
-import com.sixthos.app.domain.CurriculumPlan
+import com.sixthos.app.time.NetworkClock
 import com.sixthos.app.ui.curriculum.LectureProgressSheet
 import com.sixthos.app.ui.AppActions
 import com.sixthos.app.ui.components.AtmosphericBackdrop
@@ -83,13 +74,12 @@ import com.sixthos.app.ui.components.StudyReviewSheet
 import androidx.compose.runtime.LaunchedEffect
 import com.sixthos.app.ui.components.CategoryVisuals
 import com.sixthos.app.ui.components.ConfirmActionDialog
-import com.sixthos.app.ui.components.HeroSpecularCard
+import com.sixthos.app.ui.components.RestCard
+import com.sixthos.app.ui.components.Sky
 import com.sixthos.app.ui.components.PrimaryButton
 import com.sixthos.app.ui.components.SecondaryButton
-import com.sixthos.app.ui.components.SegmentedPillBar
 import com.sixthos.app.ui.components.SquircleIconBadge
 import com.sixthos.app.ui.components.StatusCapsule
-import com.sixthos.app.ui.components.pressScale
 import com.sixthos.app.ui.components.rememberHaptics
 import com.sixthos.app.ui.components.rememberTickerMs
 import com.sixthos.app.ui.components.tactileClickable
@@ -121,7 +111,7 @@ fun TodayScreen(
     val effectiveTier = remember(state, nowMinute) {
         StateEngine.resolveEffectiveTier(state, today, nowMin)
     }
-    val tierGoal = remember(effectiveTier) { StateEngine.targetStudyGoalForTier(effectiveTier) }
+    val tierGoal = remember(state, nowMinute) { StateEngine.studyGoal(state, today, nowMin) }
     val tasks = remember(state, nowMinute) { StateEngine.scheduledTasks(state, today, nowMin) }
 
     val upcomingExam = remember(state.monthExams, state.examPeriodMode, today) {
@@ -149,7 +139,7 @@ fun TodayScreen(
     val doneCount = remember(tasks, state.tasks) {
         tasks.count { state.tasks[it.id]?.status == TaskStatus.DONE }
     }
-    val goalMet = doneStudyCount >= tierGoal
+    val goalMet = tierGoal > 0 && doneStudyCount >= tierGoal
     val hasElapsedStudy = tasks.any {
         it.category == TaskCategory.STUDY && state.tasks[it.id]?.status == TaskStatus.EXPIRED
     }
@@ -170,11 +160,13 @@ fun TodayScreen(
     }
 
     var showReview by remember { mutableStateOf(false) }
+    var showTomorrow by rememberSaveable { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
     var pendingSwitch by remember(stageKey) { mutableStateOf<TaskDef?>(null) }
     var showTierSheet by remember { mutableStateOf(false) }
-    var showLecturePickerForTaskId by remember { mutableStateOf<String?>(null) }
+    var showLecturePickerForTaskId by remember(today, stageKey) { mutableStateOf<String?>(null) }
     var pendingPaperConfirmTaskId by remember(today, stageKey) { mutableStateOf<String?>(null) }
+    var studyWin by remember(today) { mutableStateOf<StudyCompanion.Win?>(null) }
     var pendingCompleteLectureId by remember { mutableStateOf<String?>(null) }
 
     fun handleCompleteTask(taskId: String, forceConfirmPaper: Boolean = false) {
@@ -182,6 +174,7 @@ fun TodayScreen(
         when (outcome.result) {
             CompleteResult.OK -> {
                 haptics.confirm()
+                studyWin = outcome.win
                 val lid = outcome.linkedLectureId
                 if (lid != null && state.curriculum[lid]?.done != true) {
                     pendingCompleteLectureId = lid
@@ -223,7 +216,7 @@ fun TodayScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(scroll)
-                .padding(horizontal = 18.dp, vertical = 6.dp),
+                .padding(horizontal = 14.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             DayHeader(
@@ -233,6 +226,7 @@ fun TodayScreen(
                 onReplan = { haptics.tick(); actions.reblockDayFromNow() },
                 onSettings = onOpenSettings,
                 onSync = { actions.notify("نزامن الساعة مع الإنترنت") },
+                onCheckAlarms = if (readiness.allReady) null else onOpenAlarmsTab,
             )
             // CENTER STAGE: ONLY ONE SINGLE TASK AT A TIME (Zero wall of 15 tasks!)
             AnimatedContent(
@@ -252,214 +246,15 @@ fun TodayScreen(
                 label = "singleTaskStage",
             ) { currentStage ->
                 when (currentStage) {
-                    is StageState.RunningTask -> {
-                        val task = currentStage.task
-                        val progress = state.tasks[task.id] ?: TaskProgress()
-                        val linked = if (examPeriodActive) null else progress.linkedLectureId?.let { Seed.findLecture(it) }
-                        val accent = CategoryVisuals.accent(task.category)
-                        val isPaused = currentStage.timer.pausedAtMs != null
-
-                        HeroSpecularCard(accent = accent, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
-                            // Category Pill + Step Indicator + Zen Fullscreen icon
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                StatusCapsule(
-                                    text = when {
-                                        task.category != TaskCategory.STUDY -> CategoryVisuals.labelAr(task.category)
-                                        examPeriodActive -> "مراجعة مستقلة"
-                                        task.requiresPaperCheck -> "دراسة · ورقة وقلم"
-                                        else -> "دراسة"
-                                    },
-                                    accent = accent,
-                                    icon = CategoryVisuals.icon(task.category),
-                                )
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Text(
-                                        TimeFormat.formatTimeRange(
-                                            TimeFormat.minOfDay(TimeFormat.fromEpochMs(currentStage.timer.startedAtMs)),
-                                            TimeFormat.minOfDay(TimeFormat.fromEpochMs(currentStage.timer.blockEndMs)),
-                                        ),
-                                        style = SixthType.Micro,
-                                    )
-
-                                    if (!task.isFixedTime) IconButton(
-                                        onClick = {
-                                            haptics.tick()
-                                            onSetZenModeOpen(true)
-                                        },
-                                        modifier = Modifier
-                                            .pressScale()
-                                            .size(42.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(Color.White.copy(alpha = 0.06f)),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.OpenInFull,
-                                            contentDescription = "ملء الشاشة",
-                                            tint = SixthPalette.TextSecondary,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    }
-                                }
-                            }
-
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = linked?.second?.title ?: task.title.substringAfter(": "),
-                                style = SixthType.ScreenTitle,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            if (task.category != TaskCategory.STUDY && task.hint.isNotBlank()) {
-                                Text(task.hint, style = SixthType.Meta, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-                            }
-
-                            // Optional 1-tap Lecture Linker (ONLY outside exam period mode!)
-                            if (task.category == TaskCategory.STUDY && !examPeriodActive) {
-                                Row(
-                                    modifier = Modifier
-                                        .align(Alignment.CenterHorizontally)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .tactileClickable {
-                                            haptics.tick()
-                                            showLecturePickerForTaskId = task.id
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AutoStories,
-                                        contentDescription = null,
-                                        tint = if (linked != null) Color(linked.first.colorHex) else SixthPalette.TextSecondary,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                    Text(
-                                        text = if (linked != null) {
-                                            val position = CurriculumPlan.bookmark(state, linked.second)
-                                            if (position > 0) "${linked.first.name} · من الدقيقة $position · تغيير"
-                                            else "${linked.first.name} · تغيير المحاضرة"
-                                        } else {
-                                            "اربط محاضرة بهذه الكتلة"
-                                        },
-                                        style = SixthType.Micro,
-                                        color = SixthPalette.Cyan,
-                                        textAlign = TextAlign.Center,
-                                    )
-                                }
-                            } else if (task.category == TaskCategory.STUDY && examPeriodActive) {
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = if (upcomingExam != null && (reviewSubject == null || reviewSubject == upcomingExam.subject))
-                                        "${upcomingExam.dateLabel} · خارج الخطة الكبرى" else "المراجعة مستقلة عن المنهج",
-                                    modifier = Modifier.fillMaxWidth(),
-                                    textAlign = TextAlign.Center,
-                                    style = SixthType.Micro,
-                                    color = SixthPalette.TextSecondary,
-                                )
-                            }
-
-                            Spacer(Modifier.height(6.dp))
-
-                            // Luminous 60-Tick Precision Dial (auto-expires & swaps at 00:00)
-                            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                ActiveTimerDial(
-                                    timer = currentStage.timer,
-                                    accent = accent,
-                                    onPomodoroPhaseTick = { actions.syncPomodoroAdvance() },
-                                    onBlockExpired = { actions.syncWithClock() },
-                                    dialSize = 202.dp,
-                                )
-                            }
-
-                            Spacer(Modifier.height(10.dp))
-
-                            // Mode Switch: Full Block | Pomodoro 50/10 | 15-Min Micro-Ignition!
-                            if (task.category == TaskCategory.STUDY) {
-                                SegmentedPillBar(
-                                    options = listOf(
-                                        TimerMode.BLOCK to "الكتلة",
-                                        TimerMode.POMODORO to TimeFormat.bidiLtr("50/10"),
-                                        TimerMode.MICRO_15 to "شرارة ١٥د",
-                                    ),
-                                    selected = currentStage.timer.mode,
-                                    onSelect = { actions.setTimerMode(currentStage.timer, it) },
-                                )
-                                Spacer(Modifier.height(10.dp))
-                            }
-
-                            // THUMB-ZONE PRIMARY ACTION: Record-time / Early Completion -> Next Task Immediately
-                            PrimaryButton(
-                                text = when {
-                                    currentStage.nextTask == null -> "أنجزتُها"
-                                    state.keepScheduledBreaks || currentStage.nextTask.isFixedTime -> "أنجزتُها · وقت راحة"
-                                    else -> "أنجزتُها وانتقل للتالية"
-                                },
-                                icon = Icons.Rounded.CheckCircle,
-                                accent = SixthPalette.Emerald,
-                                onClick = { handleCompleteTask(task.id) },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-
-                            Spacer(Modifier.height(10.dp))
-
-                            // THUMB-ZONE ALTERNATIVE SCENARIOS: Skip/Ignore | +10m Extend | Pause
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                SecondaryButton(
-                                    text = if (task.isFixedTime) "تخطّي الدوام اليوم" else "تخطّي",
-                                    icon = Icons.Rounded.SkipNext,
-                                    iconTint = SixthPalette.TextSecondary,
-                                    textColor = SixthPalette.TextSecondary,
-                                    onClick = {
-                                        haptics.tick()
-                                        actions.skipAndAdvance(task.id)
-                                    },
-                                    modifier = Modifier.weight(1.1f),
-                                )
-                                if (!task.isFixedTime) SecondaryButton(
-                                    text = "١٠ د",
-                                    icon = Icons.Rounded.Add,
-                                    iconTint = SixthPalette.Blue,
-                                    onClick = {
-                                        haptics.tick()
-                                        actions.extendActiveTimer(currentStage.timer)
-                                    },
-                                    modifier = Modifier.weight(0.9f),
-                                )
-                                if (!task.isFixedTime || isPaused) IconButton(
-                                    onClick = {
-                                        haptics.tick()
-                                        actions.togglePauseTimer(currentStage.timer)
-                                    },
-                                    modifier = Modifier
-                                        .pressScale()
-                                        .size(48.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(SixthPalette.SurfaceElevated)
-                                        .border(0.9.dp, SixthPalette.HairlineStrong, RoundedCornerShape(14.dp)),
-                                ) {
-                                    Icon(
-                                        imageVector = if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                                        contentDescription = if (isPaused) "استئناف" else "إيقاف مؤقت",
-                                        tint = if (isPaused) SixthPalette.Emerald else SixthPalette.TextPrimary,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    is StageState.RunningTask -> FocusStage(
+                        currentStage, state, nowMinute, examPeriodActive, actions,
+                        onZen = { onSetZenModeOpen(true) },
+                        onLink = { showLecturePickerForTaskId = currentStage.task.id },
+                        onComplete = { handleCompleteTask(currentStage.task.id) },
+                    )
 
                     is StageState.WaitingFixedTask -> {
-                        HeroSpecularCard(accent = SixthPalette.Cyan) {
+                        RestCard(Sky.at(nowMinute.hour)) {
                             StatusCapsule(
                                 text = "وقت حر قبل موعد ثابت",
                                 accent = SixthPalette.Cyan,
@@ -495,7 +290,7 @@ fun TodayScreen(
                     }
 
                     is StageState.LockedRewardTask -> {
-                        HeroSpecularCard(accent = SixthPalette.Amber) {
+                        RestCard(Sky.at(nowMinute.hour)) {
                             StatusCapsule(
                                 text = "مكافأة اليوم · كتل الدراسة ${TimeFormat.fraction(currentStage.gate.done, currentStage.gate.total)}",
                                 accent = SixthPalette.Amber,
@@ -538,7 +333,7 @@ fun TodayScreen(
                         val isMiddayBuffer = doneCount > 0 || nowMin >= 7 * 60
                         val bufAccent = if (isMiddayBuffer) SixthPalette.Emerald else SixthPalette.Violet
                         val start = TimeFormat.minOfDay(TimeFormat.fromEpochMs(currentStage.startEpochMs))
-                        HeroSpecularCard(accent = bufAccent) {
+                        RestCard(Sky.at(nowMinute.hour)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically) {
                                 StatusCapsule(
@@ -550,7 +345,7 @@ fun TodayScreen(
                             }
                             Spacer(Modifier.height(14.dp))
                             Text(
-                                text = currentStage.task.title.substringAfter(": "),
+                                text = stageTitle(currentStage.task),
                                 style = SixthType.ScreenTitle,
                             )
                             Spacer(Modifier.height(6.dp))
@@ -600,25 +395,23 @@ fun TodayScreen(
                     }
 
                     is StageState.DayFinished -> {
-                        HeroSpecularCard(accent = SixthPalette.Emerald) {
+                        RestCard(Sky.at(nowMinute.hour)) {
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                SquircleIconBadge(
-                                    icon = Icons.Rounded.Bedtime,
-                                    accent = SixthPalette.Emerald,
-                                    size = 54.dp,
-                                    iconSize = 28.dp,
-                                    cornerRadius = 18.dp,
-                                )
-                                Text(if (goalMet) "حقّقت هدف الدراسة" else "انتهت مواعيد اليوم", style = SixthType.ScreenTitle, textAlign = TextAlign.Center)
+                                Text(when {
+                                    tasks.isEmpty() -> "يوم راحة"
+                                    goalMet -> "حقّقت هدف الدراسة"
+                                    else -> "انتهت مواعيد اليوم"
+                                }, style = SixthType.ScreenTitle, textAlign = TextAlign.Center)
                                 Text(
                                     text = when {
+                                        tierGoal == 0 -> "لا توجد كتل دراسية اليوم. خذ وقتك للراحة."
                                         goalMet -> "أنجزت ما خطّطت له. خذ وقتك للراحة."
                                         rescueMinutes != null -> "إذا بقيت عندك طاقة، يسعك أن تدرس قبل النوم. وإن درست بعيداً عن الهاتف فسجّل ما أنجزت."
-                                        doneStudyCount == 0 && hasElapsedStudy -> "لم تُسجّل دراسة بعد. إن درست بعيداً عن الهاتف يمكنك إضافتها هنا."
+                                        doneStudyCount == 0 && hasElapsedStudy -> "إذا درست بعيداً عن الهاتف، سجّل ما أنجزته. وباچر بداية جديدة."
                                         doneStudyCount == 0 -> "غداً نبدأ بيوم جديد."
                                         else -> "سجّلت $doneStudyCount من $tierGoal. غداً نبدأ بيوم جديد."
                                     },
@@ -631,11 +424,15 @@ fun TodayScreen(
                                 if (!goalMet && hasElapsedStudy) {
                                     SecondaryButton("سجّل ما درست", onClick = { showReview = true }, modifier = Modifier.fillMaxWidth())
                                 }
-                                WaitCountdownText(
-                                    targetEpochMs = currentStage.dawnEpochMs,
-                                    prefix = "الفجر القادم بعد ",
-                                    accent = SixthPalette.TextSecondary,
-                                )
+                                if (currentStage.dawnEpochMs != null) {
+                                    val dawn = TimeFormat.bidiLtr(TimeFormat.formatClock(currentStage.dawnEpochMs))
+                                    Text("أول موعد غداً $dawn", style = SixthType.Meta, color = SixthPalette.TextSecondary)
+                                    TextButton(onClick = { showTomorrow = true }) {
+                                        Text(if (state.tomorrowPlan?.date == today.plusDays(1).toString())
+                                            "راجع جدول الغد" else "جهّز أول خطوة للغد",
+                                            style = SixthType.Body, color = SixthPalette.Cyan)
+                                    }
+                                } else Text("غداً يوم راحة", style = SixthType.Meta, color = SixthPalette.Cyan)
                             }
                         }
                     }
@@ -649,7 +446,11 @@ fun TodayScreen(
                         Text("درست بعيداً عن الهاتف؟ سجّلها هنا", style = SixthType.Meta, color = SixthPalette.Cyan)
                     }
                 }
-                DayTools(review = { showReview = true }, schedule = { showQueueSheet = true })
+                DayTools(
+                    review = { showReview = true }, schedule = { showQueueSheet = true },
+                    tomorrow = { showTomorrow = true },
+                    planned = state.tomorrowPlan?.date == today.plusDays(1).toString(),
+                )
                 if (upcomingExam != null && (stage !is StageState.RunningTask || stage.task.category != TaskCategory.STUDY)) {
                     Text("المراجعة القادمة · ${upcomingExam.subject} · ${upcomingExam.dateLabel}",
                         style = SixthType.Meta, color = SixthPalette.Cyan, textAlign = TextAlign.Center,
@@ -657,6 +458,7 @@ fun TodayScreen(
                 }
 
                 if (!readiness.allReady) {
+                    Spacer(Modifier.height(10.dp))
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -691,6 +493,10 @@ fun TodayScreen(
                     }
                 }
             }
+        }
+        // A lecture sheet owns the screen until the user chooses how much to record.
+        if (pendingCompleteLectureId == null) studyWin?.let { win ->
+            StudyWinBanner(win, Modifier.align(Alignment.TopCenter)) { studyWin = null }
         }
     }
 
@@ -744,6 +550,10 @@ fun TodayScreen(
         }
     }
 
+    if (showTomorrow) {
+        TomorrowPlannerSheet(state, today, actions::saveTomorrow) { showTomorrow = false }
+    }
+
     if (showQueueSheet) {
         ModalBottomSheet(
             onDismissRequest = { showQueueSheet = false },
@@ -778,61 +588,21 @@ fun TodayScreen(
         )
     }
 
-    // Quick Lecture Picker Sheet for Study Tasks
-    if (showLecturePickerForTaskId != null) {
-        val tid = showLecturePickerForTaskId!!
-        val currentLinked = state.tasks[tid]?.linkedLectureId
-        val undoneLectures = remember(state.curriculum, state.arabicOptionalIncluded) {
-            Seed.SUBJECTS.flatMap { subj ->
-                subj.lectures.filter { lec ->
-                    state.curriculum[lec.id]?.done != true &&
-                        (subj.id != "ar" || !lec.optional || state.arabicOptionalIncluded)
-                }.map { subj to it }
-            }
-        }
+    if (showLecturePickerForTaskId != null && stage is StageState.RunningTask && !examPeriodActive) {
         ModalBottomSheet(
             onDismissRequest = { showLecturePickerForTaskId = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = SixthPalette.Level2Hero,
-            contentColor = SixthPalette.TextPrimary,
+            containerColor = SixthPalette.Level1Card, contentColor = SixthPalette.TextPrimary,
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text("اختر المحاضرة الحالية", style = SixthType.SectionTitle)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(undoneLectures.take(16), key = { it.second.id }) { (subj, lec) ->
-                        val selected = currentLinked == lec.id
-                        Column(
-                            modifier = Modifier
-                                .width(190.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (selected) SixthPalette.Blue.copy(alpha = 0.16f) else SixthPalette.RecessedSurface)
-                                .border(
-                                    0.8.dp,
-                                    if (selected) SixthPalette.Blue else SixthPalette.HairlineBorder,
-                                    RoundedCornerShape(14.dp),
-                                )
-                                .tactileClickable {
-                                    haptics.tick()
-                                    actions.linkLectureToTask(tid, if (selected) null else lec.id)
-                                    showLecturePickerForTaskId = null
-                                }
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(subj.name, style = SixthType.Micro, color = Color(subj.colorHex))
-                            Text(lec.title, style = SixthType.Body)
-                            val mark = CurriculumPlan.bookmark(state, lec)
-                            if (mark > 0) Text("أكمل من الدقيقة $mark", style = SixthType.Micro, color = SixthPalette.Cyan)
-                        }
-                    }
-                }
-            }
+            LecturePickerContent(
+                state, stage.timer, today, NetworkClock.nowMillis(),
+                onChoose = {
+                    haptics.tick()
+                    actions.linkLectureToTask(stage.timer, it)
+                    showLecturePickerForTaskId = null
+                },
+                onClose = { showLecturePickerForTaskId = null },
+            )
         }
     }
 

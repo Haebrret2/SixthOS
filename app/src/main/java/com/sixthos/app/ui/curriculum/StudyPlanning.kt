@@ -25,19 +25,31 @@ import com.sixthos.app.ui.theme.SixthType
 import java.time.LocalDate
 
 @Composable
-internal fun PlanCapacity(state: AppState, today: LocalDate, remainingMin: Int) {
-    if (today >= Seed.MID_YEAR_EXAM_DATE || remainingMin == 0) return
+internal fun PlanCapacity(state: AppState, today: LocalDate, remainingMin: Int, videoMin: Int) {
+    if (remainingMin == 0) return
     var expanded by rememberSaveable { mutableStateOf(false) }
     Spacer(Modifier.height(8.dp))
     Row(
         Modifier.fillMaxWidth().tactileClickable { expanded = !expanded }.heightIn(min = 44.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("كم يتّسع الجدول قبل نصف السنة؟", style = SixthType.Meta, color = SixthPalette.Cyan,
+        Text(if (today < Seed.MID_YEAR_EXAM_DATE) "الوقت المتبقي وسعة الجدول" else "وقت الدراسة المتبقي", style = SixthType.Meta, color = SixthPalette.Cyan,
             modifier = Modifier.weight(1f))
         Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = SixthPalette.Cyan)
     }
     if (!expanded) return
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text("الفيديو المتبقي", style = SixthType.Micro)
+            Text(TimeFormat.formatHoursDecimal(videoMin), style = SixthType.SectionTitle)
+        }
+        Column(Modifier.weight(1f)) {
+            Text("مع الحلّ باليد", style = SixthType.Micro)
+            Text(TimeFormat.formatHoursDecimal(remainingMin), style = SixthType.SectionTitle, color = SixthPalette.Blue)
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+    if (today >= Seed.MID_YEAR_EXAM_DATE) return
     val days = CurriculumPlan.availableDays(state, today)
     if (days == null) {
         Text("حدّد تواريخ الامتحانات حتى نحسب أيام المراجعة.", style = SixthType.Meta)
@@ -48,14 +60,14 @@ internal fun PlanCapacity(state: AppState, today: LocalDate, remainingMin: Int) 
         return
     }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("الأيام الكاملة المتاحة من الغد قبل نصف السنة · $days. نستبعد المراجعات الشهرية، ونفترض تخصيص كل الكتل للمنهج.",
+        Text("الأيام الكاملة المتاحة من الغد قبل نصف السنة · $days. نستبعد المراجعات الشهرية والكتل الملغاة غداً، ونفترض تخصيص الباقي للدراسة.",
             style = SixthType.Meta)
         for ((tier, name, color) in listOf(
             Triple(DayTier.TIER_A, "الذهبي", SixthPalette.Blue),
             Triple(DayTier.TIER_B, "الواقعي", SixthPalette.Cyan),
             Triple(DayTier.TIER_C, "النجاة", SixthPalette.Emerald),
         )) {
-            val minutes = CurriculumPlan.capacityMinutes(days, tier)
+            val minutes = CurriculumPlan.capacityForPlan(state, today, days, tier)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(name, style = SixthType.Meta, color = color)
@@ -66,9 +78,9 @@ internal fun PlanCapacity(state: AppState, today: LocalDate, remainingMin: Int) 
             }
         }
         Text(when {
-            remainingMin > CurriculumPlan.capacityMinutes(days, DayTier.TIER_A) ->
+            remainingMin > CurriculumPlan.capacityForPlan(state, today, days, DayTier.TIER_A) ->
                 "المتبقّي أكبر من وقت الكتل المتاحة. حدّد المطلوب للامتحان أولاً، وحافظ على نومك."
-            remainingMin > CurriculumPlan.capacityMinutes(days, DayTier.TIER_B) ->
+            remainingMin > CurriculumPlan.capacityForPlan(state, today, days, DayTier.TIER_B) ->
                 "قد تحتاج أياماً بالطور الذهبي. اخترها حين تكون طاقتك عالية."
             else -> "الوقت المتاح في الطور الواقعي يكفي وفق التقدير الحالي."
         }, style = SixthType.Meta, color = SixthPalette.TextPrimary)
