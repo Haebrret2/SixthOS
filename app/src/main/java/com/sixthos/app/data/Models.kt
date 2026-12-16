@@ -130,6 +130,8 @@ data class ActiveTimer(
     val pausedAtMs: Long? = null,
     // Keep the full block deadline while temporarily working in a 15-minute spark.
     val fullBlockEndMs: Long? = null,
+    // A visual interval within a full block, never an alarm boundary.
+    val firstFiveEndMs: Long? = null,
 ) {
     val nextBoundaryMs: Long get() =
         if (mode == TimerMode.POMODORO) minOf(blockEndMs, pomoPhaseEndMs) else blockEndMs
@@ -176,6 +178,8 @@ data class StudyBlockRecord(
     val status: TaskStatus = TaskStatus.EXPIRED,
     val requiresPaper: Boolean = false,
     val confirmedAway: Boolean = false,
+    // Only a live, explicit confirmation has a known time.
+    val completionMinute: Int? = null,
 )
 
 @Immutable
@@ -396,6 +400,7 @@ data class DayPlan(
     val startMinutes: Map<String, Int> = emptyMap(),
     val subjects: Map<String, String> = emptyMap(),
     val silenceNap: Boolean = false,
+    val firstSteps: Map<String, String> = emptyMap(),
 )
 
 @Immutable

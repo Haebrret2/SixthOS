@@ -73,6 +73,9 @@ object DayPlanner {
         val tasks = base(date, draft.template)
         val ids = tasks.map { it.id }.toSet()
         val clean = draft.copy(
+            firstSteps = draft.firstSteps.filterKeys { id ->
+                id !in draft.disabled && tasks.any { it.id == id && it.category == TaskCategory.STUDY }
+            }.mapValues { StudyCompanion.cleanStep(it.value) }.filterValues { it.isNotBlank() },
             disabled = draft.disabled.intersect(ids),
             startMinutes = draft.startMinutes.filter { (id, minute) ->
                 tasks.any { it.id == id && !it.isFixedTime && minute != it.startMin && minute in 0..(DayReplanner.BEDTIME - it.durationMin) }

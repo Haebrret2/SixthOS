@@ -30,6 +30,10 @@ object StudyHistory {
                 } else status,
                 requiresPaper = task.requiresPaperCheck && progress?.paperChecked != true,
                 confirmedAway = progress?.confirmedAway == true,
+                completionMinute = progress?.completedAtMs
+                    ?.takeIf { status == TaskStatus.DONE && !progress.confirmedAway }
+                    ?.let(TimeFormat::fromEpochMs)?.takeIf { it.toLocalDate() == date }
+                    ?.let(TimeFormat::minOfDay),
             )
         }
         return DayRecord(

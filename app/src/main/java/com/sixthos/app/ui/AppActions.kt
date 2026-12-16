@@ -24,6 +24,7 @@ import com.sixthos.app.domain.SkipOutcome
 import com.sixthos.app.domain.CurriculumPlan
 import com.sixthos.app.domain.MistakeReview
 import com.sixthos.app.domain.StateEngine
+import com.sixthos.app.domain.StudyCompanion
 import com.sixthos.app.domain.StudyHistory
 import com.sixthos.app.domain.DayReplanner
 import com.sixthos.app.domain.LectureGuide
@@ -80,6 +81,18 @@ class AppActions(
         }
         if (current) rescheduleAll() else changedStation()
         return current
+    }
+
+    fun beginFirstFive(shown: ActiveTimer) {
+        var accepted = false
+        Repository.update { state ->
+            StudyCompanion.begin(state, shown, NetworkClock.nowDateTime()).also { accepted = it != state }
+        }
+        // This changes only what is displayed. Leave the existing OS alarm in place.
+        if (!accepted) {
+            syncWithClock()
+            onShowMessage("تغيّر الوقت، تابع من المؤقّت الحالي")
+        }
     }
 
     fun extendActiveTimer(shown: ActiveTimer, extraMinutes: Int = 10) {

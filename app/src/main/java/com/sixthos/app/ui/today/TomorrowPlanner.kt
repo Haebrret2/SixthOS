@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import com.sixthos.app.alarm.AlarmScheduler
 import com.sixthos.app.data.*
 import com.sixthos.app.domain.DayPlanner
+import com.sixthos.app.domain.StudyCompanion
 import com.sixthos.app.domain.StateEngine
 import com.sixthos.app.domain.TimeFormat
 import com.sixthos.app.ui.components.*
@@ -76,8 +77,18 @@ internal fun TomorrowPlannerSheet(
             draft, date,
             onEdit = { next ->
                 if (next != draft) {
-                    if (history.size >= 40) history.removeAt(0)
-                    history.add(draft)
+                    val step = next.firstSteps.keys.union(draft.firstSteps.keys).firstOrNull {
+                        next.firstSteps[it] != draft.firstSteps[it]
+                    }
+                    // Group typing a cue into one undo step, independent of subject/time changes.
+                    val typing = step != null && draft.copy(firstSteps = next.firstSteps) == next &&
+                        history.lastOrNull()?.let { last ->
+                            last.copy(firstSteps = draft.firstSteps) == draft && last.firstSteps[step] != draft.firstSteps[step]
+                        } == true
+                    if (!typing) {
+                        if (history.size >= 40) history.removeAt(0)
+                        history.add(draft)
+                    }
                     draft = next
                 }
             },
@@ -114,7 +125,7 @@ internal fun TomorrowContent(
     val napMinute = if (weekend) AlarmScheduler.NAP_WEEKEND_MIN else AlarmScheduler.NAP_WORKDAY_MIN
     val napPossible = enabled.any { it.id == napTarget && it.startMin > napMinute }
 
-    Column(Modifier.fillMaxWidth().fillMaxHeight(.96f).padding(horizontal = 16.dp)) {
+    Column(Modifier.fillMaxWidth().fillMaxHeight(.96f).imePadding().padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("جدول الغد", style = SixthType.ScreenTitle)
@@ -175,7 +186,7 @@ internal fun TomorrowContent(
                         }
                         Switch(checked, ::toggle, modifier = Modifier.semantics { contentDescription = label })
                     }
-                    if (selected) StationOptions(row, draft, onEdit)
+                    if (selected) StationOptions(row, draft, onEdit, review)
                 }
             }
             if (napPossible) Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -237,7 +248,7 @@ private fun TomorrowOverview(enabled: List<TaskDef>) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun StationOptions(row: TaskDef, draft: DayPlan, onEdit: (DayPlan) -> Unit) {
+private fun StationOptions(row: TaskDef, draft: DayPlan, onEdit: (DayPlan) -> Unit, review: Boolean) {
     val context = LocalContext.current
     var pick by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 12.dp),
@@ -265,6 +276,17 @@ private fun StationOptions(row: TaskDef, draft: DayPlan, onEdit: (DayPlan) -> Un
                     }
                 }
             }
+            if (!review) SixthTextField(
+                value = draft.firstSteps[row.id].orEmpty(),
+                onValueChange = { value ->
+                    val line = value.replace('\n', ' ').take(StudyCompanion.STEP_LIMIT)
+                    onEdit(draft.copy(firstSteps = if (line.isBlank()) draft.firstSteps - row.id
+                        else draft.firstSteps + (row.id to line)))
+                },
+                label = "أول خطوة غداً · اختياري",
+                placeholder = "مثلاً، أحلّ سؤال ٣ صفحة ٢٤",
+                singleLine = false,
+            )
         }
     }
     if (pick) DisposableEffect(context, row.id) {

@@ -72,6 +72,7 @@ import com.sixthos.app.data.TimerMode
 import com.sixthos.app.domain.CompleteResult
 import com.sixthos.app.domain.StageState
 import com.sixthos.app.domain.StateEngine
+import com.sixthos.app.domain.StudyCompanion
 import com.sixthos.app.domain.TimeFormat
 import com.sixthos.app.domain.DayReplanner
 import com.sixthos.app.domain.CurriculumPlan
@@ -395,7 +396,16 @@ fun TodayScreen(
                                 Spacer(Modifier.height(10.dp))
                             }
 
-                            // THUMB-ZONE PRIMARY ACTION: Record-time / Early Completion -> Next Task Immediately
+                            if (task.category == TaskCategory.STUDY) {
+                                Text(StudyCompanion.cue(state, today, task), style = SixthType.Meta,
+                                    textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                                if (StudyCompanion.canBegin(currentStage.timer, NetworkClock.nowMillis())) {
+                                    SecondaryButton("ابدأ بخمس دقائق", icon = Icons.Rounded.PlayArrow,
+                                        onClick = { haptics.tick(); actions.beginFirstFive(currentStage.timer) },
+                                        modifier = Modifier.fillMaxWidth())
+                                }
+                                Spacer(Modifier.height(8.dp))
+                            }
                             PrimaryButton(
                                 text = when {
                                     currentStage.nextTask == null -> "أنجزتُها"

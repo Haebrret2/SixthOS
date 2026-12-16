@@ -32,6 +32,7 @@ import com.sixthos.app.data.ActiveTimer
 import com.sixthos.app.data.PomoPhase
 import com.sixthos.app.data.TimerMode
 import com.sixthos.app.domain.StateEngine
+import com.sixthos.app.domain.StudyCompanion
 import com.sixthos.app.domain.TimeFormat
 import com.sixthos.app.ui.components.StatusCapsule
 import com.sixthos.app.ui.components.rememberTickerMs
@@ -72,12 +73,10 @@ fun ActiveTimerDial(
         }
     }
 
-    val targetEndMs = if (timer.mode == TimerMode.POMODORO) {
-        minOf(timer.blockEndMs, timer.pomoPhaseEndMs)
-    } else {
-        timer.blockEndMs
-    }
+    val intro = StudyCompanion.introEnd(timer, effectiveNow)
+    val targetEndMs = intro ?: timer.nextBoundaryMs
     val totalSpanMs = when {
+        intro != null -> StudyCompanion.FIRST_FIVE_MS
         timer.mode == TimerMode.MICRO_15 -> (timer.blockEndMs - timer.startedAtMs).coerceAtLeast(StateEngine.MICRO_15_MS)
         timer.mode == TimerMode.POMODORO && timer.pomoPhase == PomoPhase.REST -> StateEngine.POMO_REST_MS
         timer.mode == TimerMode.POMODORO -> StateEngine.POMO_WORK_MS
@@ -105,12 +104,13 @@ fun ActiveTimerDial(
     )
     val phaseLabel = when {
         isPaused -> "متوقف مؤقتاً"
+        intro != null -> "أول خمس دقائق"
         timer.mode == TimerMode.MICRO_15 -> "شرارة ١٥ دقيقة"
         timer.mode == TimerMode.POMODORO && timer.pomoPhase == PomoPhase.REST -> "استراحة"
         timer.mode == TimerMode.POMODORO -> "تركيز · د${timer.pomoCycle}"
         else -> "وقت المحطة"
     }
-    val endClockText = if (isPaused) "الوقت محفوظ" else "ينتهي ${TimeFormat.bidiLtr(TimeFormat.formatClock(targetEndMs))}"
+    val endClockText = if (isPaused) "الوقت محفوظ" else if (intro != null) "ثم نكمل تلقائياً" else "ينتهي ${TimeFormat.bidiLtr(TimeFormat.formatClock(targetEndMs))}"
 
     Box(
         modifier = modifier.size(dialSize),

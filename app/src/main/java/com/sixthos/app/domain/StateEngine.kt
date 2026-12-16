@@ -753,6 +753,7 @@ object StateEngine {
             val pausedDuration = (nowMs - timer.pausedAtMs).coerceAtLeast(0L)
             timer.copy(
                 startedAtMs = timer.startedAtMs + pausedDuration,
+                firstFiveEndMs = timer.firstFiveEndMs?.let { minOf(deadline, it + pausedDuration) },
                 blockEndMs = minOf(deadline, timer.blockEndMs + pausedDuration),
                 pomoPhaseEndMs = minOf(deadline, timer.pomoPhaseEndMs + pausedDuration),
                 fullBlockEndMs = timer.fullBlockEndMs?.let { minOf(deadline, it + pausedDuration) },
@@ -810,7 +811,7 @@ object StateEngine {
                 )
             }
         }
-        return state.copy(activeTimer = nextTimer)
+        return state.copy(activeTimer = nextTimer.copy(firstFiveEndMs = null))
     }
 
     fun reblockFromNow(state: AppState, now: LocalDateTime): AppState =
