@@ -7,14 +7,22 @@ plugins {
 
 // Optional host-side Android 15 tests. Keep the normal local build independent
 // of Robolectric's Android runtime download.
-val androidQa = providers.gradleProperty("androidQa").orNull.toBoolean()
+val visualQa = providers.gradleProperty("visualQa").orNull.toBoolean()
+val androidQa = visualQa || providers.gradleProperty("androidQa").orNull.toBoolean()
+val previewsDir = layout.buildDirectory.dir("reports/focus-previews")
 
 android {
     if (androidQa) {
         sourceSets.getByName("test").java.srcDir("src/androidQa/java")
+        if (visualQa) sourceSets.getByName("test").java.srcDir("src/visualQa/java")
         testOptions.unitTests.isIncludeAndroidResources = true
         testOptions.unitTests.all {
             it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+            if (visualQa) {
+                it.maxHeapSize = "1800m"
+                it.systemProperty("sixth.previewDir", previewsDir.get().asFile.absolutePath)
+                it.outputs.dir(previewsDir)
+            }
         }
     }
 
