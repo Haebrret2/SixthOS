@@ -98,4 +98,17 @@ class StudyCompanionTest {
         val record = StudyHistory.snapshot(live,day,867)
         assertEquals(867, record.studyBlocks.single { it.status == TaskStatus.DONE }.completionMinute)
     }
+
+    @Test fun winAppearsOnlyForConfirmedStudyAndReflectsTheRealGoal() {
+        assertNull(StateEngine.completeAndAdvance(active,"w6",at(10)).win)
+        val win = StateEngine.completeAndAdvance(active,"w6",at(12),true)
+        assertEquals("رجعت وأنجزت أول كتلة", win.win?.title)
+        assertNull(StateEngine.completeAndAdvance(win.state,"w6",at(12),true).win)
+        val school = StateEngine.syncWithClock(AppState(), at(-300)).state
+        assertNull(StateEngine.completeAndAdvance(school,"w4",at(-298)).win)
+        val late = StateEngine.syncWithClock(AppState(),at(212)).state
+        assertEquals("حقّقت هدف اليوم", StateEngine.completeAndAdvance(late,"w10",at(230)).win?.title)
+        val level = StateEngine.completeAndAdvance(active.copy(focusXp=200),"w6",at(12),true).win
+        assertTrue(level!!.title.contains("المستوى 2"))
+    }
 }

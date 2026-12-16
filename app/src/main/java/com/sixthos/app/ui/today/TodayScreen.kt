@@ -62,6 +62,8 @@ import com.sixthos.app.data.TaskStatus
 import com.sixthos.app.domain.CompleteResult
 import com.sixthos.app.domain.StageState
 import com.sixthos.app.domain.StateEngine
+import com.sixthos.app.domain.StudyCompanion
+import com.sixthos.app.ui.components.StudyWinBanner
 import com.sixthos.app.domain.TimeFormat
 import com.sixthos.app.domain.DayReplanner
 import com.sixthos.app.time.NetworkClock
@@ -164,6 +166,7 @@ fun TodayScreen(
     var showTierSheet by remember { mutableStateOf(false) }
     var showLecturePickerForTaskId by remember(today, stageKey) { mutableStateOf<String?>(null) }
     var pendingPaperConfirmTaskId by remember(today, stageKey) { mutableStateOf<String?>(null) }
+    var studyWin by remember(today) { mutableStateOf<StudyCompanion.Win?>(null) }
     var pendingCompleteLectureId by remember { mutableStateOf<String?>(null) }
 
     fun handleCompleteTask(taskId: String, forceConfirmPaper: Boolean = false) {
@@ -171,6 +174,7 @@ fun TodayScreen(
         when (outcome.result) {
             CompleteResult.OK -> {
                 haptics.confirm()
+                studyWin = outcome.win
                 val lid = outcome.linkedLectureId
                 if (lid != null && state.curriculum[lid]?.done != true) {
                     pendingCompleteLectureId = lid
@@ -485,6 +489,10 @@ fun TodayScreen(
                     }
                 }
             }
+        }
+        // A lecture sheet owns the screen until the user chooses how much to record.
+        if (pendingCompleteLectureId == null) studyWin?.let { win ->
+            StudyWinBanner(win, Modifier.align(Alignment.TopCenter)) { studyWin = null }
         }
     }
 

@@ -54,6 +54,25 @@ object StudyCompanion {
         }
     }
 
+    data class Win(val title: String, val detail: String)
+
+    /** A transient acknowledgement. Never persist it or grant additional XP. */
+    internal fun win(before: AppState, after: AppState, taskId: String, now: LocalDateTime): Win? {
+        val day = StudyHistory.snapshot(after, now.toLocalDate(), TimeFormat.minOfDay(now))
+        val slot = day.studyBlocks.firstOrNull { it.id == taskId && it.status == TaskStatus.DONE } ?: return null
+        if (slot.confirmedAway || before.tasks[taskId]?.status != TaskStatus.ACTIVE) return null
+        val level = StateEngine.levelInfo(after.focusXp)
+        val newLevel = level.level > StateEngine.levelInfo(before.focusXp).level
+        val title = when {
+            newLevel -> "المستوى ${level.level} · ${level.titleAr}"
+            goalMet(day) && day.studyDone == day.studyGoal -> "حقّقت هدف اليوم"
+            day.studyDone == 1 && returned(day) -> "رجعت وأنجزت أول كتلة"
+            day.studyDone == 1 -> "أنجزت أول كتلة اليوم"
+            else -> "أنجزت كتلة أخرى"
+        }
+        return Win(title, "دراسة اليوم · ${day.studyDone} من ${day.studyGoal}  ·  ${StudyHistory.STUDY_XP} نقطة")
+    }
+
     enum class Period(val label: String) { MORNING("الصباح"), AFTERNOON("الظهر والعصر"), EVENING("المساء") }
     data class Week(
         val days: List<DayRecord?>,

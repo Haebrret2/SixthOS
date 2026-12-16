@@ -340,7 +340,9 @@ fun FloatingMiniTimerPill(
     onOpenZen: () -> Unit,
 ) {
     val isPaused = timer.pausedAtMs != null
-    val nowMs by rememberTickerMs(enabled = !isPaused, periodMs = 500L)
+    val nowMs by androidx.compose.runtime.key(timer.firstFiveEndMs, timer.pausedAtMs) {
+        rememberTickerMs(enabled = !isPaused, periodMs = 500L)
+    }
     val effectiveNow = timer.pausedAtMs ?: nowMs
     val intro = StudyCompanion.introEnd(timer, effectiveNow)
     val targetEnd = intro ?: timer.nextBoundaryMs

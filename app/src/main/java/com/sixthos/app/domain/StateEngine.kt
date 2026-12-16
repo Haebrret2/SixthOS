@@ -63,6 +63,7 @@ data class CompleteOutcome(
     val xpGained: Int = 0,
     val savedMin: Int = 0,
     val nextTaskTitle: String? = null,
+    val win: StudyCompanion.Win? = null,
 )
 
 @Immutable
@@ -906,6 +907,7 @@ object StateEngine {
             xpGained = xpGained,
             savedMin = savedMin,
             nextTaskTitle = nextPending?.title,
+            win = if (task.category == TaskCategory.STUDY) StudyCompanion.win(state, nextState, taskId, now) else null,
         )
     }
 

@@ -127,8 +127,7 @@ class AppActions(
         if (outcome.result == CompleteResult.NOT_FOUND) changedStation()
         if (outcome.result == CompleteResult.OK) {
             rescheduleAll()
-            val bonusText = if (outcome.savedMin > 0) " · وفّرت ${outcome.savedMin}د" else ""
-            onShowMessage("أحسنت! +${outcome.xpGained} نقطة تركيز$bonusText")
+            if (outcome.win == null) onShowMessage("أحسنت! +${outcome.xpGained} نقطة تركيز")
         }
         return outcome
     }
